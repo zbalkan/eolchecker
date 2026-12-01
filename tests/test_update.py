@@ -46,7 +46,7 @@ def source_response(url: str, **kwargs: object) -> requests.Response:
             <tbody><tr><td>Manufacturer (Manuf.)</td><td>Model</td>
             <td>End of Service Life (EOSL)</td></tr>
             <tr><td>HP</td><td>ProLiant {index}</td><td>unknown</td></tr></tbody></table>
-        """.encode("utf-8")
+        """.encode()
     return response
 
 
