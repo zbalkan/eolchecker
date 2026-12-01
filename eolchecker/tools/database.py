@@ -12,6 +12,7 @@ from typing import Any
 from ..models import HardwareLifecycle, SoftwareLifecycle
 
 logger = logging.getLogger(__name__)
+CACHE_SCHEMA_VERSION = 1
 
 
 class CacheError(RuntimeError):
@@ -90,7 +91,8 @@ class Database:
         query = self._normalized_query(hardware_name)
         rows = self._fetch_all(
             """
-            SELECT manufacturer, model, end_of_manufacturer_support, end_of_service_life
+            SELECT manufacturer, model, end_of_manufacturer_support, end_of_service_life,
+                   manufacturer_support_custom, service_life_custom
             FROM hardware
             WHERE manufacturer LIKE ? ESCAPE '!' OR model LIKE ? ESCAPE '!'
             ORDER BY manufacturer, model
@@ -98,7 +100,7 @@ class Database:
             (query, query),
         )
         try:
-            return [HardwareLifecycle(row[0], row[1], row[2], row[3]) for row in rows]
+            return [HardwareLifecycle(*row) for row in rows]
         except (ValueError, TypeError, AttributeError) as exception:
             raise CacheError(
                 f"Invalid hardware cache at {self._path}; run --update to rebuild the cache"
@@ -136,6 +138,7 @@ class Database:
         connection = sqlite3.connect(path)
         try:
             connection.execute("PRAGMA journal_mode = DELETE")
+            connection.execute(f"PRAGMA user_version = {CACHE_SCHEMA_VERSION}")
             connection.execute(
                 "CREATE TABLE software (name TEXT NOT NULL, version TEXT NOT NULL, eol TEXT NOT NULL, "
                 "is_eol INTEGER CHECK (is_eol IN (0, 1)))"
@@ -143,6 +146,7 @@ class Database:
             connection.execute(
                 "CREATE TABLE hardware (manufacturer TEXT NOT NULL, model TEXT NOT NULL, "
                 "end_of_manufacturer_support TEXT, end_of_service_life TEXT, "
+                "manufacturer_support_custom TEXT, service_life_custom TEXT, "
                 "CHECK (end_of_manufacturer_support IS NOT NULL OR end_of_service_life IS NOT NULL))"
             )
             connection.executemany(
@@ -150,9 +154,10 @@ class Database:
                 [(record.name, record.version, record.eol, record.is_eol) for record in software_records],
             )
             connection.executemany(
-                "INSERT INTO hardware (manufacturer, model, end_of_manufacturer_support, end_of_service_life) "
-                "VALUES (?, ?, ?, ?)",
-                [(record.manufacturer, record.model, record.end_of_manufacturer_support, record.end_of_service_life)
+                "INSERT INTO hardware (manufacturer, model, end_of_manufacturer_support, end_of_service_life, "
+                "manufacturer_support_custom, service_life_custom) VALUES (?, ?, ?, ?, ?, ?)",
+                [(record.manufacturer, record.model, record.end_of_manufacturer_support, record.end_of_service_life,
+                  record.manufacturer_support_custom, record.service_life_custom)
                  for record in hardware_records],
             )
             # Leading-wildcard searches scan these indexes, but they assist ORDER BY.
@@ -172,6 +177,12 @@ class Database:
         connection: sqlite3.Connection | None = None
         try:
             connection = sqlite3.connect(f"{self._path.resolve().as_uri()}?mode=ro", uri=True)
+            schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if schema_version != CACHE_SCHEMA_VERSION:
+                raise CacheError(
+                    f"Unsupported cache format {schema_version} at {self._path}; "
+                    f"expected {CACHE_SCHEMA_VERSION}; run --update to rebuild the cache"
+                )
             return connection.execute(statement, parameters).fetchall()
         except sqlite3.Error as exception:
             raise CacheError(

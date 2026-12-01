@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from eolchecker import __version__
+from eolchecker.models import HardwareLifecycle
 from eolchecker.tools import CacheError, Database, Downloader, SourceError
 
 APP_NAME = "eolchecker"
@@ -137,7 +138,7 @@ def _print_software_results(records: Sequence[object]) -> None:
     print(f"Total {len(records)} software records found.")
 
 
-def _print_hardware_results(records: Sequence[object]) -> None:
+def _print_hardware_results(records: Sequence[HardwareLifecycle]) -> None:
     if not records:
         print("No hardware matches found.")
         return
@@ -145,6 +146,13 @@ def _print_hardware_results(records: Sequence[object]) -> None:
     print("*****************************")
     for record in records:
         print(_safe_terminal(str(record)))
+        for field, raw in (
+            ("manufacturer support", record.manufacturer_support_custom),
+            ("service life", record.service_life_custom),
+        ):
+            if raw is not None:
+                logger.warning("%s %s: %s value %s is not a standard lifecycle date.",
+                               record.manufacturer, record.model, field, raw)
     print("*****************************")
     print(f"Total {len(records)} hardware records found.")
 

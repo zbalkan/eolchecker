@@ -397,7 +397,7 @@ def test_hardware_parser_skips_repeated_body_headers() -> None:
         ]
 
 
-def test_hardware_custom_values_warn_with_original_source(caplog: pytest.LogCaptureFixture) -> None:
+def test_hardware_custom_values_preserved_without_warning(caplog: pytest.LogCaptureFixture) -> None:
     url = "https://example.test/vendor"
     html = (
         b"<table><thead><tr><th>Manufacturer</th><th>Model</th><th>End-of-service-life</th></tr></thead>"
@@ -405,6 +405,6 @@ def test_hardware_custom_values_warn_with_original_source(caplog: pytest.LogCapt
     )
     with Downloader() as downloader:
         records = downloader._parse_hardware_page(html, url)
-    assert records == [HardwareLifecycle("Dell", "A", end_of_service_life="custom")]
-    assert "Best Effort until 01.12.2028" in caplog.text
-    assert url in caplog.text
+    assert records == [HardwareLifecycle("Dell", "A", end_of_service_life="custom",
+                                        service_life_custom="Best Effort until 01.12.2028")]
+    assert not caplog.records

@@ -143,7 +143,7 @@ def test_lifecycle_fields_round_trip(tmp_path: Path) -> None:
     ]
     hardware_records = [
         HardwareLifecycle("Dell", "A", "unknown", "2028-12-01"),
-        HardwareLifecycle("Dell", "B", None, "custom"),
+        HardwareLifecycle("Dell", "B", "custom", "custom", "Estimated 2015", "legacy"),
         HardwareLifecycle("Dell", "C", "2028-12-01", None),
     ]
     database.save(software_records, hardware_records)
@@ -195,3 +195,24 @@ def test_invalid_cached_lifecycle_value_requires_refresh(tmp_path: Path, stateme
             database.search_software("nginx")
         else:
             database.search_hardware("Dell")
+
+
+@pytest.mark.parametrize("schema_version", [0, 2, 99])
+def test_cache_version_mismatch(tmp_path: Path, schema_version: int) -> None:
+    path = tmp_path / "eol.db"
+    database = Database(path)
+    database.save([software()], [hardware()])
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(f"PRAGMA user_version = {schema_version}")
+        connection.commit()
+    finally:
+        connection.close()
+    original = path.read_bytes()
+    with pytest.raises(CacheError, match="run --update"):
+        database.search_software("nginx")
+    with pytest.raises(CacheError, match="run --update"):
+        database.search_hardware("Dell")
+    assert path.read_bytes() == original
+    database.save([software()], [hardware()])
+    assert database.search_hardware("Dell") == [hardware()]

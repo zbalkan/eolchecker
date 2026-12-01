@@ -8,7 +8,7 @@
 - Use the endoflife.date v1 full-product feed for software lifecycle data.
 - Replace Beautiful Soup and Soup Sieve with the standard-library HTML parser.
 - Preserve software EOL status independently of its date, and distinguish hardware manufacturer support from service life.
-- Normalise complete hardware dates to ISO 8601. Report unknown and custom values explicitly, logging original custom values and source URLs.
+- Normalise complete hardware dates to ISO 8601. Preserve original custom values and warn only when matching hardware records are queried.
 - Use installed package metadata as the authoritative version for the CLI and HTTP User-Agent.
 
 ### Fixed
@@ -19,7 +19,7 @@
 - Treat search terms as literal substrings, reject blank terms, handle cache path resolution correctly and display the cache modification time in UTC.
 - Bound server-controlled Retry-After delays, reject non-HTTPS redirects before following them, and escape terminal control characters in upstream text.
 - Report cache storage and invalid cached lifecycle values as operational errors.
-
+- Validate the SQLite cache schema version before querying.
 - Escape Unicode format characters and literal backslashes, tolerate restricted terminal encodings, and report operational errors once.
 
 ### Qualification
@@ -29,4 +29,4 @@
 
 ### Upgrade note
 
-The local cache schema has changed. After upgrading from 0.1.1, run `eolchecker --update` to regenerate the disposable cache. No migration is required.
+The local SQLite database is a disposable cache. Older cache schemas are not supported or migrated. After upgrading from 0.1.1, run `eolchecker --update` to build a new database with the current schema and atomically replace the old cache. Manual deletion is unnecessary. A failed update preserves the previous cache; an incompatible cache remains unavailable for queries until a successful refresh.

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import logging
-
 import pytest
 
 from eolchecker.models import HardwareLifecycle, SoftwareLifecycle
@@ -61,12 +59,8 @@ def test_hardware_value_normalisation(raw: object, expected: str, caplog: pytest
     )
     assert record.end_of_manufacturer_support == expected
     assert record.end_of_service_life is None
-    if expected == "custom":
-        assert repr(raw) in caplog.text
-        assert source in caplog.text
-        assert any(r.levelno == logging.WARNING for r in caplog.records)
-    else:
-        assert not caplog.records
+    assert record.manufacturer_support_custom == (raw if expected == "custom" else None)
+    assert not caplog.records
 
 
 def test_hardware_preserves_both_lifecycle_fields() -> None:
@@ -80,3 +74,9 @@ def test_hardware_preserves_both_lifecycle_fields() -> None:
     assert record.end_of_service_life == "2028-12-01"
     assert "manufacturer support: unknown" in str(record)
     assert "service life: 2028-12-01" in str(record)
+
+
+@pytest.mark.parametrize("value,custom", [("custom", None), ("custom", ""), ("unknown", "legacy"), (None, "legacy")])
+def test_custom_value_consistency(value: str | None, custom: str | None) -> None:
+    with pytest.raises(ValueError):
+        HardwareLifecycle("Dell", "A", value, "unknown", custom)

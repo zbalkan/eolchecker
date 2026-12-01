@@ -184,13 +184,13 @@ def test_cli_displays_lifecycle_status_and_categories(tmp_path: Path, capsys: py
     path = tmp_path / "eol.db"
     Database(path).save(
         [SoftwareLifecycle("nginx", "1", "unknown", True), SoftwareLifecycle("nginx", "2", "unknown", False)],
-        [HardwareLifecycle("Dell", "A", "custom", None)],
+        [HardwareLifecycle("Dell", "A", "custom", None, "Estimated 2015")],
     )
     assert cli.main(["--cache-path", str(path), "--software", "nginx", "--hardware", "Dell"]) == 0
     output = capsys.readouterr().out
     assert "nginx, 1: unknown (EOL: yes)" in output
     assert "nginx, 2: unknown (EOL: no)" in output
-    assert "Dell, A: manufacturer support: custom; service life: not provided" in output
+    assert "Dell, A: manufacturer support: custom (Estimated 2015); service life: not provided" in output
 
 
 def test_cli_incompatible_cache_reports_refresh(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -269,3 +269,23 @@ def test_uninstalled_package_metadata_fallback(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == b"0+unknown"
+
+
+def test_custom_warnings_only_for_matching_queries(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    path = tmp_path / "eol.db"
+    Database(path).save(
+        [SoftwareLifecycle("nginx", "1", "unknown")],
+        [HardwareLifecycle("Dell", "A", "custom", "custom", "Estimated 2015", "legacy\u202e"),
+         HardwareLifecycle("HP", "B", "custom", None, "unmatched")],
+    )
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+    result = subprocess.run(
+        [sys.executable, "-m", "eolchecker.eolchecker", "--cache-path", str(path), "--hardware", "Dell"],
+        cwd=tmp_path, capture_output=True, check=False,
+    )
+    assert result.returncode == 0
+    assert b"custom (Estimated 2015)" in result.stdout
+    assert rb"custom (legacy\u202e)" in result.stdout
+    assert result.stderr.count(b"WARNING") == 2
+    assert rb"legacy\u202e" in result.stderr
+    assert b"unmatched" not in result.stderr
