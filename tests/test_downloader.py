@@ -266,3 +266,131 @@ def test_https_redirect_preserved(final_location: str) -> None:
         assert downloader._get_response("https://example.test/start").status_code == 200
     assert len(urls) == 2
     assert all(url.startswith("https://") for url in urls)
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        b"<table><thead><tr><th>Manufacturer<th>Model<th>End-of-service-life</thead>"
+        b"<tbody><tr><td>Dell<td>A<td>unknown<tr><td>Dell<td>B<td>unknown</tbody></table>",
+        b"<table><tr><th>Manufacturer</th><th>Model</th><th>End-of-service-life</th></tr>"
+        b"<tr><th>Dell</th><td>A</td><td>unknown</td></tr>"
+        b"<tr><th>Dell</th><td>B</td><td>unknown</td></tr></table>",
+        b"<table><thead><tr><th>Manufacturer</th><th>Model</th><th>End-of-service-life</th></tr></thead>"
+        b"<tbody><tr><th>Dell</th><td>A</td><td>unknown</td></tr>"
+        b"<tr><td>Dell</td><th>B</th><td>unknown</td></tr></tbody></table>",
+    ],
+    ids=["implicit-cells", "outside-thead", "body-th"],
+)
+def test_hardware_parser_row_boundaries(html: bytes) -> None:
+    with Downloader() as downloader:
+        assert json.loads(downloader.html_to_json(html)) == [
+            {"manufacturer": "Dell", "model": "A", "end_of_service_life": "unknown"},
+            {"manufacturer": "Dell", "model": "B", "end_of_service_life": "unknown"},
+        ]
+
+
+@pytest.mark.parametrize(
+    ("markup", "expected"),
+    [
+        ("Power<b>Edge</b>", "PowerEdge"),
+        ("Power<!-- comment -->Edge", "PowerEdge"),
+        ("Power<b> </b>Edge", "Power Edge"),
+        ("Power<br>Edge", "Power Edge"),
+        ("Power<div>Edge</div>R740", "Power Edge R740"),
+        ("Power<b>Edge</b>   R740", "PowerEdge R740"),
+    ],
+)
+def test_hardware_parser_inline_text(markup: str, expected: str) -> None:
+    html = (
+        "<table><thead><tr><th>Manufacturer</th><th>Model</th><th>End-of-service-life</th></tr></thead>"
+        f"<tr><td>Dell</td><td>{markup}</td><td>unknown</td></tr></table>"
+    ).encode()
+    with Downloader() as downloader:
+        assert json.loads(downloader.html_to_json(html))[0]["model"] == expected
+
+
+def test_hardware_parser_explicit_http_charset() -> None:
+    response = FakeResponse({}, "text/html; charset=windows-1252")
+    response.content = (
+        "<table><thead><tr><th>Manufacturer</th><th>Model</th><th>End-of-service-life</th></tr></thead>"
+        "<tr><td>Dell</td><td>Model Ã©</td><td>unknown</td></tr></table>"
+    ).encode("cp1252")
+    with Downloader(session=FakeSession(response)) as downloader:  # type: ignore[arg-type]
+        assert all(record.model == "Model Ã©" for record in downloader.get_eol_hardware())
+
+
+def test_hardware_parser_explicit_meta_charset() -> None:
+    html = (
+        "<meta charset='windows-1252'><table><thead><tr><th>Manufacturer</th><th>Model</th>"
+        "<th>End-of-service-life</th></tr></thead>"
+        "<tr><td>Dell</td><td>Model Ã©</td><td>unknown</td></tr></table>"
+    ).encode("cp1252")
+    with Downloader() as downloader:
+        assert json.loads(downloader.html_to_json(html))[0]["model"] == "Model Ã©"
+
+
+def test_hardware_parser_implicit_section_and_eof() -> None:
+    html = (
+        b"<table><thead><tr><th>Manufacturer<th>Model<th>End-of-service-life"
+        b"<tbody><tr><td>Dell<td>A<td>unknown"
+    )
+    with Downloader() as downloader:
+        assert json.loads(downloader.html_to_json(html)) == [
+            {"manufacturer": "Dell", "model": "A", "end_of_service_life": "unknown"}
+        ]
+
+
+@pytest.mark.parametrize(
+    ("prefix", "encoding", "charset", "expected"),
+    [
+        ("<meta charset='windows-1252'>", "utf-8-sig", "windows-1252", "Model é"),
+        ("<meta charset='utf-8'>", "cp1252", "windows-1252", "Model Ã©"),
+        ("<meta http-equiv='Content-Type' content='text/html; charset=windows-1252'>",
+         "cp1252", None, "Model Ã©"),
+        ("", "utf-8", None, "Model é"),
+    ],
+)
+def test_hardware_parser_charset_precedence(
+    prefix: str, encoding: str, charset: str | None, expected: str,
+) -> None:
+    html = (
+        prefix + "<table><thead><tr><th>Manufacturer</th><th>Model</th>"
+        "<th>End-of-service-life</th></tr></thead>"
+        f"<tr><td>Dell</td><td>{expected}</td><td>unknown</td></tr></table>"
+    ).encode(encoding)
+    with Downloader() as downloader:
+        assert downloader._extract_hardware_rows(html, "fixture", charset)[0]["model"] == expected
+
+
+def test_hardware_parser_invalid_declared_charset() -> None:
+    with Downloader() as downloader, pytest.raises(SourceError, match="Could not decode hardware source fixture"):
+        downloader._extract_hardware_rows(b"<table></table>", "fixture", "not-a-real-charset")
+
+
+def test_hardware_parser_nested_table_preserves_outer_text() -> None:
+    html = (
+        b"<table><thead><tr><th>Manufacturer</th><th>Model</th><th>End-of-service-life</th></tr></thead>"
+        b"<tr><td>Dell</td><td>Power<table><tr><td>unrelated</td></tr></table>Edge</td>"
+        b"<td>unknown</td></tr></table>"
+    )
+    with Downloader() as downloader:
+        assert json.loads(downloader.html_to_json(html)) == [
+            {"manufacturer": "Dell", "model": "Power Edge", "end_of_service_life": "unknown"}
+        ]
+
+
+def test_hardware_parser_skips_repeated_body_headers() -> None:
+    html = (
+        b"<table><thead><tr><th>Manufacturer</th><th>Model</th><th>End-of-service-life</th>"
+        b"<th>Offer</th></tr></thead>"
+        b"<tbody><tr><th>Manuf.</th><th>Model</th><th>End of Service Life (EOSL)</th><th></th></tr>"
+        b"<tr><td>Dell</td><td>Model</td><td>unknown</td><td>link</td></tr>"
+        b"<tr><td>Manufacturer</td><td>Model</td><td>End-of-service-life</td><td>Offer</td></tr>"
+        b"<tr><th>Dell</th><td>A</td><td>unknown</td><td>link</td></tr></tbody></table>"
+    )
+    with Downloader() as downloader:
+        assert json.loads(downloader.html_to_json(html)) == [
+            {"manufacturer": "Dell", "model": "Model", "end_of_service_life": "unknown"},
+            {"manufacturer": "Dell", "model": "A", "end_of_service_life": "unknown"},
+        ]

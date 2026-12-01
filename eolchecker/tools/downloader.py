@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Mapping
+from email.message import Message
 from html.parser import HTMLParser
 from typing import Any, Final, Self
 from urllib.parse import urlsplit
@@ -21,6 +22,28 @@ class SourceError(RuntimeError):
     """Raised when an upstream source cannot provide a validated dataset."""
 
 
+def _declared_charset(content_type: str) -> str | None:
+    message = Message()
+    message["Content-Type"] = content_type
+    return message.get_content_charset()
+
+
+class _CharsetParser(HTMLParser):
+    """Read an explicit HTML charset declaration from the document prefix."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.charset: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "meta" or self.charset:
+            return
+        attributes = dict(attrs)
+        self.charset = attributes.get("charset")
+        if not self.charset and (attributes.get("http-equiv") or "").casefold() == "content-type":
+            self.charset = _declared_charset(attributes.get("content") or "")
+
+
 class _TableState:
     def __init__(self) -> None:
         self.headers: list[str] = []
@@ -28,18 +51,30 @@ class _TableState:
         self.row: list[str] | None = None
         self.cell: str | None = None
         self.parts: list[str] = []
-        self.in_head = False
-        self.seen_head = False
+        self.section: str | None = None
+
+    def flush_cell(self) -> None:
+        if self.cell is not None and self.row is not None:
+            self.row.append(" ".join("".join(self.parts).split()))
+        self.cell = None
+        self.parts.clear()
 
     def flush_row(self) -> None:
+        self.flush_cell()
         if self.row:
-            self.rows.append(self.row)
+            if self.section == "thead":
+                if not self.headers:
+                    self.headers = self.row
+            else:
+                self.rows.append(self.row)
         self.row = None
-        self.cell = None
 
 
 class _TableParser(HTMLParser):
     """Extract tables independently, including nested tables, without duplicating rows."""
+
+    _SECTIONS = frozenset({"thead", "tbody", "tfoot"})
+    _TEXT_BREAKS = frozenset({"br", "div", "p", "li", "ul", "ol", "hr"})
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -54,20 +89,23 @@ class _TableParser(HTMLParser):
         if self._ignored:
             return
         if tag == "table":
+            self.handle_data(" ")
             self._stack.append(_TableState())
             return
         if not self._stack:
             return
         state = self._stack[-1]
-        if tag == "thead":
-            state.in_head = not state.seen_head
-            state.seen_head = True
+        if tag in self._SECTIONS:
+            state.flush_row()
+            state.section = tag
         elif tag == "tr":
             state.flush_row()
             state.row = []
-        elif (tag == "th" and state.in_head) or (tag == "td" and state.row is not None):
+        elif tag in {"th", "td"} and state.row is not None:
+            state.flush_cell()
             state.cell = tag
-            state.parts = []
+        elif tag in self._TEXT_BREAKS:
+            self.handle_data(" ")
 
     def handle_endtag(self, tag: str) -> None:
         if self._ignored:
@@ -78,24 +116,23 @@ class _TableParser(HTMLParser):
             return
         state = self._stack[-1]
         if tag == state.cell:
-            value = " ".join(state.parts)
-            if tag == "th":
-                state.headers.append(value)
-            elif state.row is not None:
-                state.row.append(value)
-            state.cell = None
+            state.flush_cell()
         elif tag == "tr":
             state.flush_row()
-        elif tag == "thead":
-            state.in_head = False
+        elif tag in self._SECTIONS and tag == state.section:
+            state.flush_row()
+            state.section = None
         elif tag == "table":
             self._flush_table()
+            self.handle_data(" ")
+        elif tag in self._TEXT_BREAKS:
+            self.handle_data(" ")
 
     def handle_data(self, data: str) -> None:
-        if self._stack and not self._ignored and data.strip():
+        if self._stack and not self._ignored:
             state = self._stack[-1]
             if state.cell is not None:
-                state.parts.append(data.strip())
+                state.parts.append(data)
 
     def _flush_table(self) -> None:
         state = self._stack.pop()
@@ -188,8 +225,9 @@ class Downloader:
         records: list[HardwareLifecycle] = []
         for manufacturer_path in self.HARDWARE_MANUFACTURERS:
             url = f"{self.HARDWARE_EOL_URL}/{manufacturer_path}"
-            page = self._get_response(url).content
-            page_records = self._parse_hardware_page(page, url)
+            response = self._get_response(url)
+            charset = _declared_charset(response.headers.get("Content-Type", ""))
+            page_records = self._parse_hardware_page(response.content, url, charset)
             if not page_records:
                 raise SourceError(f"Hardware source {url} returned no valid lifecycle records")
             records.extend(page_records)
@@ -238,8 +276,10 @@ class Downloader:
                 response.close()
                 raise SourceError("Source attempted a redirect to a non-HTTPS URL")
 
-    def _parse_hardware_page(self, content: bytes, source: str) -> list[HardwareLifecycle]:
-        rows = self._extract_hardware_rows(content, source)
+    def _parse_hardware_page(
+        self, content: bytes, source: str, charset: str | None = None,
+    ) -> list[HardwareLifecycle]:
+        rows = self._extract_hardware_rows(content, source, charset)
         records: list[HardwareLifecycle] = []
         for row in rows:
             try:
@@ -248,18 +288,34 @@ class Downloader:
                 logger.warning("Skipping invalid hardware row from %s: %s", source, exception)
         return records
 
-    def _extract_hardware_rows(self, content: bytes, source: str) -> list[dict[str, str]]:
-        parser = _TableParser()
+    @staticmethod
+    def _decode_hardware_html(content: bytes, source: str, charset: str | None) -> str:
+        # A UTF-8 BOM takes precedence over declarations. Do not treat the
+        # implicit HTTP text/* default as an explicit charset.
+        if content.startswith(b"\xef\xbb\xbf"):
+            charset = "utf-8-sig"
+        if not charset:
+            declaration = _CharsetParser()
+            declaration.feed(content[:1024].decode("latin-1"))
+            declaration.close()
+            charset = declaration.charset
         try:
-            decoded = content.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            response = requests.Response()
-            response._content = content
-            encoding = response.apparent_encoding
+            if charset:
+                return content.decode(charset)
             try:
-                decoded = content.decode(encoding or "cp1252")
-            except (UnicodeDecodeError, LookupError) as exception:
-                raise SourceError(f"Could not decode hardware source {source}: {exception}") from exception
+                return content.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                response = requests.Response()
+                response._content = content
+                return content.decode(response.apparent_encoding or "cp1252")
+        except (UnicodeDecodeError, LookupError) as exception:
+            raise SourceError(f"Could not decode hardware source {source}: {exception}") from exception
+
+    def _extract_hardware_rows(
+        self, content: bytes, source: str, charset: str | None = None,
+    ) -> list[dict[str, str]]:
+        parser = _TableParser()
+        decoded = self._decode_hardware_html(content, source, charset)
         parser.feed(decoded)
         parser.close()
         rows: list[dict[str, str]] = []
@@ -302,6 +358,11 @@ class Downloader:
                         len(cells),
                     )
                     logger.debug("Rejected row content: %r", cells)
+                    continue
+
+                # Repeated header rows can appear inside the table body.
+                if [self._normalize_hardware_header(cell) for cell in cells] == headers:
+                    logger.debug("Skipping repeated header in table %d, row %d", table_index, row_index)
                     continue
 
                 values = {
