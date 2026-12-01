@@ -169,7 +169,7 @@ class Downloader:
                     continue
                 values = {
                     header: cell.get_text(" ", strip=True)
-                    for header, cell in zip(headers, cells, strict=True)
+                    for header, cell in zip(headers, cells)
                 }
                 if any(not values[column] for column in self._REQUIRED_HARDWARE_COLUMNS):
                     logger.warning("Skipping hardware row from %s with blank required values", source)
