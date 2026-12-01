@@ -1,0 +1,92 @@
+name: Python package
+
+on:
+  push:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: python -m pip install ".[dev]" vermin "mypy==1.15.0"
+
+      - name: Lint with Ruff
+        run: ruff check .
+
+      - name: Type check with mypy
+        run: mypy
+
+      - name: Check Python compatibility
+        run: vermin --target=3.9- --violations --no-tips eolchecker tests
+
+      - name: Security analysis
+        run: bandit -r eolchecker
+
+      - name: Build package
+        run: python -m build
+
+      - name: Validate distributions
+        run: python -m twine check --strict dist/*
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: python-package-distributions
+          path: dist/
+
+  test:
+    needs: quality
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: python-package-distributions
+          path: dist/
+
+      - name: Install package
+        run: python -m pip install --no-index --find-links=dist --no-deps eolchecker
+
+      - name: Install runtime dependencies
+        run: python -m pip install eolchecker
+
+      - name: Check dependency consistency
+        run: python -m pip check
+
+      - name: Install test dependencies
+        run: python -m pip install "pytest>=8.0"
+
+      - name: Run tests
+        run: python -m pytest --import-mode=importlib
+
+      - name: CLI smoke test
+        run: eolchecker --help
+
+      - name: Audit runtime dependencies
+        run: |
+          python -m pip install pip-audit
+          python -m pip_audit
