@@ -271,10 +271,10 @@ class Downloader:
                 scheme = urlsplit(response.headers["Location"].lstrip()).scheme
             except ValueError as exception:
                 response.close()
-                raise SourceError("Source returned an invalid redirect URL") from exception
+                raise SourceError(f"Source {response.url} returned an invalid redirect URL") from exception
             if scheme and scheme != "https":
                 response.close()
-                raise SourceError("Source attempted a redirect to a non-HTTPS URL")
+                raise SourceError(f"Source {response.url} attempted a redirect to a non-HTTPS URL")
 
     def _parse_hardware_page(
         self, content: bytes, source: str, charset: str | None = None,

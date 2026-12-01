@@ -20,6 +20,8 @@
 - Bound server-controlled Retry-After delays, reject non-HTTPS redirects before following them, and escape terminal control characters in upstream text.
 - Report cache storage and invalid cached lifecycle values as operational errors.
 
+- Escape Unicode format characters and literal backslashes, tolerate restricted terminal encodings, and report operational errors once.
+
 ### Qualification
 
 - Exercise installed wheels on Ubuntu and Windows across Python 3.13, 3.14 and 3.15, including an exact locked runtime dependency check.

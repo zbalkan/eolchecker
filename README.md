@@ -39,7 +39,7 @@ The default cache path is `$XDG_CACHE_HOME/eolchecker/eol.db`, or `~/.cache/eolc
 eolchecker --cache-path /srv/eolchecker/eol.db --software nginx
 ```
 
-Search terms are literal substrings and must not be blank. A missing cache produces an operational error with a refresh instruction; an existing cache with no matches is not an error. Successful operations display the cache file modification time in UTC as an approximation of its last update.
+Search terms are literal substrings and must not be blank. SQLite LIKE matching is case-insensitive for ASCII characters only; non-ASCII case variants are not folded. A missing cache produces an operational error with a refresh instruction; an existing cache with no matches is not an error. Successful operations display the cache file modification time in UTC as an approximation of its last update.
 
 Run `eolchecker --help` for all command options. Invoking the command without an operation displays help and does not access the network or create cache files.
 

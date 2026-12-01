@@ -3,8 +3,11 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import subprocess
+import sys
 from datetime import UTC, datetime
 from importlib.metadata import version
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Self
 
@@ -205,3 +208,64 @@ def test_cli_incompatible_cache_reports_refresh(tmp_path: Path, capsys: pytest.C
         assert "run --update" in captured.err
         assert "records found" not in captured.out
         assert path.read_bytes() == original
+
+
+def test_terminal_escape_is_unambiguous() -> None:
+    assert cli._safe_terminal("\\x1b\x1b\u202e\u200d\u2028\u2029\U000e0001") == (
+        r"\\x1b\x1b\u202e\u200d\u2028\u2029\U000e0001"
+    )
+
+
+def test_cli_restricted_output_encoding(tmp_path: Path) -> None:
+    path = tmp_path / "eol.db"
+    Database(path).save(
+        [SoftwareLifecycle("nginx→中文\u202e", "1", "unknown")],
+        [HardwareLifecycle("Dell", "A", "unknown")],
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "eolchecker.eolchecker", "--cache-path", str(path), "--software", "nginx"],
+        cwd=tmp_path, env={**os.environ, "PYTHONIOENCODING": "cp1252:strict"},
+        capture_output=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert rb"nginx\u2192\u4e2d\u6587\u202e" in result.stdout
+
+
+def test_cli_single_operational_diagnostic(tmp_path: Path) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "eolchecker.eolchecker", "--cache-path", str(tmp_path / "missing.db"),
+         "--software", "nginx"],
+        cwd=tmp_path, capture_output=True, check=False,
+    )
+    assert result.returncode == 3
+    assert len(result.stderr.splitlines()) == 1
+    assert b"ERROR:" in result.stderr
+    assert b"--update" in result.stderr
+
+
+def test_cli_logging_formatter_in_subprocess(tmp_path: Path) -> None:
+    script = (
+        "import logging; from eolchecker.eolchecker import configure_logging; "
+        "configure_logging(False); logging.warning('source\\n\\u202e\\u200b')"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], cwd=tmp_path, capture_output=True, check=False,
+    )
+    assert result.returncode == 0
+    assert len(result.stderr.splitlines()) == 1
+    assert rb"source\x0a\u202e\u200b" in result.stderr
+
+
+def test_uninstalled_package_metadata_fallback(tmp_path: Path) -> None:
+    spec = find_spec("eolchecker")
+    assert spec is not None and spec.origin is not None
+    package = tmp_path / "eolchecker"
+    package.mkdir()
+    (package / "__init__.py").write_bytes(Path(spec.origin).read_bytes())
+    result = subprocess.run(
+        [sys.executable, "-S", "-c", "import eolchecker; print(eolchecker.__version__)"],
+        cwd=tmp_path, capture_output=True, check=False,
+        env={**os.environ, "PYTHONPATH": ""},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == b"0+unknown"

@@ -240,8 +240,9 @@ def test_redirect_downgrade_blocked_before_request(redirect_chain: tuple[str, ..
         return response
 
     with Downloader() as downloader, patch.object(HTTPAdapter, "send", side_effect=send):
-        with pytest.raises(SourceError, match="non-HTTPS"):
+        with pytest.raises(SourceError, match="non-HTTPS") as exception:
             downloader._get_response("https://example.test/start")
+        assert urls[-1] in str(exception.value)
     assert urls == ["https://example.test/start", *redirect_chain[:-1]]
 
 

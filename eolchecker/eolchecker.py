@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import io
 import logging
 import os
-import re
 import sys
+import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -48,6 +49,9 @@ def default_cache_path() -> Path:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
     parser = build_parser()
     args = parser.parse_args(argv)
     if not args.update and args.software is None and args.hardware is None:
@@ -82,7 +86,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_hardware_results(database.search_hardware(args.hardware))
         print(f"Last cache update (file modification time): {database.last_updated().isoformat(timespec='seconds')}")
     except (CacheError, SourceError) as exception:
-        logger.error("Lifecycle operation failed: %s", exception)
         print(_safe_terminal(f"ERROR: {exception}"), file=sys.stderr)
         return 3
     except KeyboardInterrupt:
@@ -99,8 +102,22 @@ def configure_logging(verbose: bool) -> None:
 
 
 def _safe_terminal(value: str) -> str:
-    """Escape C0, DEL and C1 control characters in untrusted terminal text."""
-    return re.sub(r"[\x00-\x1f\x7f-\x9f]", lambda match: f"\\x{ord(match[0]):02x}", value)
+    """Escape control and format characters, separators and literal backslashes."""
+    parts: list[str] = []
+    for character in value:
+        codepoint = ord(character)
+        if character == "\\":
+            parts.append("\\\\")
+        elif unicodedata.category(character) in {"Cc", "Cf", "Zl", "Zp", "Cs"}:
+            if codepoint <= 0xff:
+                parts.append(f"\\x{codepoint:02x}")
+            elif codepoint <= 0xffff:
+                parts.append(f"\\u{codepoint:04x}")
+            else:
+                parts.append(f"\\U{codepoint:08x}")
+        else:
+            parts.append(character)
+    return "".join(parts)
 
 
 class _TerminalFormatter(logging.Formatter):

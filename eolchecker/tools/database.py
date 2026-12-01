@@ -67,7 +67,7 @@ class Database:
                     logger.warning("Could not remove temporary cache file %s: %s", temporary_path, exception)
 
     def search_software(self, software_name: str) -> list[SoftwareLifecycle]:
-        """Return software records whose product name contains the supplied term."""
+        """Search literal substrings; an empty term enumerates all software records."""
         query = self._normalized_query(software_name)
         rows = self._fetch_all(
             "SELECT name, version, eol, is_eol FROM software WHERE name LIKE ? ESCAPE '!' ORDER BY name, version",
@@ -86,7 +86,7 @@ class Database:
             ) from exception
 
     def search_hardware(self, hardware_name: str) -> list[HardwareLifecycle]:
-        """Return hardware records whose manufacturer or model contains the supplied term."""
+        """Search literal substrings; an empty term enumerates all hardware records."""
         query = self._normalized_query(hardware_name)
         rows = self._fetch_all(
             """
