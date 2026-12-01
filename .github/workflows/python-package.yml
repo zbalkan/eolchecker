@@ -21,19 +21,22 @@ jobs:
           python-version: "3.13"
 
       - name: Install dependencies
-        run: python -m pip install ".[dev]" vermin "mypy==1.15.0"
+        run: python -m pip install . -r requirements_dev.txt
 
-      - name: Lint with Ruff
-        run: ruff check .
+      - name: Check dependency consistency
+        run: python -m pip check
 
-      - name: Type check with mypy
-        run: mypy
+      - name: Ruff
+        run: python -m ruff check .
 
-      - name: Check Python compatibility
-        run: vermin --target=3.9- --violations --no-tips eolchecker tests
+      - name: Mypy
+        run: python -m mypy
 
-      - name: Security analysis
-        run: bandit -r eolchecker
+      - name: Vermin
+        run: vermin --target=3.9- --violations eolchecker tests
+
+      - name: Bandit
+        run: python -m bandit -r eolchecker
 
       - name: Build package
         run: python -m build
@@ -46,6 +49,16 @@ jobs:
           name: python-package-distributions
           path: dist/
 
+  development-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r requirements_dev.txt
+      - run: python -m pip_audit
+
   test:
     needs: quality
     runs-on: ${{ matrix.os }}
@@ -53,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-22.04, windows-latest]
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
 
     steps:
@@ -68,25 +81,24 @@ jobs:
           name: python-package-distributions
           path: dist/
 
-      - name: Install package
-        run: python -m pip install --no-index --find-links=dist --no-deps eolchecker
+      - name: Install built wheel and runtime dependencies
+        run: python -c "import glob, subprocess, sys; subprocess.check_call([sys.executable, '-m', 'pip', 'install', *glob.glob('dist/*.whl')])"
 
-      - name: Install runtime dependencies
-        run: python -m pip install eolchecker
+      - name: Capture runtime dependency inventory
+        run: python -m pip freeze --exclude eolchecker > runtime-resolved.txt
+
+      - name: Install test and audit tools
+        run: python -m pip install "pytest>=8.0" "pip-audit>=2.7"
 
       - name: Check dependency consistency
         run: python -m pip check
 
-      - name: Install test dependencies
-        run: python -m pip install "pytest>=8.0"
-
-      - name: Run tests
-        run: python -m pytest --import-mode=importlib
+      - name: Pytest against installed wheel
+        working-directory: ${{ runner.temp }}
+        run: python -m pytest --import-mode=importlib "${{ github.workspace }}/tests"
 
       - name: CLI smoke test
         run: eolchecker --help
 
       - name: Audit runtime dependencies
-        run: |
-          python -m pip install pip-audit
-          python -m pip_audit
+        run: python -m pip_audit -r runtime-resolved.txt --no-deps --disable-pip

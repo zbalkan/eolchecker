@@ -1,1 +1,10 @@
--e .[dev]
+bandit>=1.7
+build>=1.2
+mypy==1.15.0
+pip-audit>=2.7
+pytest>=8.0,<9
+ruff>=0.6
+twine>=5.0
+types-requests
+vermin
+types-beautifulsoup4
