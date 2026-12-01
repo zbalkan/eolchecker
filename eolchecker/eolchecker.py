@@ -112,7 +112,7 @@ def _print_software_results(records: Sequence[object]) -> None:
     if not records:
         print("No software matches found.")
         return
-    print("Software, Version: EOL Date")
+    print("Software, Version: EOL Date (EOL status)")
     print("***************************")
     for record in records:
         print(_safe_terminal(str(record)))
@@ -124,7 +124,7 @@ def _print_hardware_results(records: Sequence[object]) -> None:
     if not records:
         print("No hardware matches found.")
         return
-    print("Manufacturer, Model: EOL Date")
+    print("Manufacturer, Model: Lifecycle Dates")
     print("*****************************")
     for record in records:
         print(_safe_terminal(str(record)))

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -174,3 +175,33 @@ def test_terminal_output_escapes_control_characters(
 def test_version_matches_package_metadata() -> None:
     assert cli.APP_VERSION == version("eolchecker")
     assert cli.APP_VERSION in cli.build_parser().description  # type: ignore[operator]
+
+
+def test_cli_displays_lifecycle_status_and_categories(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "eol.db"
+    Database(path).save(
+        [SoftwareLifecycle("nginx", "1", "unknown", True), SoftwareLifecycle("nginx", "2", "unknown", False)],
+        [HardwareLifecycle("Dell", "A", "custom", None)],
+    )
+    assert cli.main(["--cache-path", str(path), "--software", "nginx", "--hardware", "Dell"]) == 0
+    output = capsys.readouterr().out
+    assert "nginx, 1: unknown (EOL: yes)" in output
+    assert "nginx, 2: unknown (EOL: no)" in output
+    assert "Dell, A: manufacturer support: custom; service life: not provided" in output
+
+
+def test_cli_incompatible_cache_reports_refresh(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "eol.db"
+    with sqlite3.connect(path) as connection:
+        connection.execute("CREATE TABLE software (name text, version text, eol text)")
+        connection.execute("CREATE TABLE hardware (manufacturer text, model text, eol text)")
+        connection.execute("INSERT INTO software VALUES ('nginx', '1', 'unknown')")
+        connection.execute("INSERT INTO hardware VALUES ('Dell', 'A', 'unknown')")
+    connection.close()
+    original = path.read_bytes()
+    for option, name in (("--software", "nginx"), ("--hardware", "Dell")):
+        assert cli.main(["--cache-path", str(path), option, name]) == 3
+        captured = capsys.readouterr()
+        assert "run --update" in captured.err
+        assert "records found" not in captured.out
+        assert path.read_bytes() == original

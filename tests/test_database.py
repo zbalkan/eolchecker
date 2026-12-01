@@ -16,7 +16,7 @@ def software(name: str = "nginx") -> SoftwareLifecycle:
 
 
 def hardware(model: str = "PowerEdge") -> HardwareLifecycle:
-    return HardwareLifecycle(manufacturer="Dell", model=model, eol="2030-01-01")
+    return HardwareLifecycle(manufacturer="Dell", model=model, end_of_manufacturer_support="2030-01-01")
 
 
 def test_empty_refresh_is_rejected_and_preserves_active_cache(tmp_path: Path) -> None:
@@ -132,3 +132,40 @@ def test_search_metacharacters_are_literal(tmp_path: Path, term: str) -> None:
     assert database.search_hardware(term) == [matching_hardware, manufacturer_match]
     assert len(database.search_software("")) == 2
     assert len(database.search_hardware("")) == 3
+
+
+def test_lifecycle_fields_round_trip(tmp_path: Path) -> None:
+    database = Database(tmp_path / "eol.db")
+    software_records = [
+        SoftwareLifecycle("nginx", "1", "unknown", True),
+        SoftwareLifecycle("nginx", "2", "unknown", False),
+        SoftwareLifecycle("nginx", "3", "2028-12-01", None),
+    ]
+    hardware_records = [
+        HardwareLifecycle("Dell", "A", "unknown", "2028-12-01"),
+        HardwareLifecycle("Dell", "B", None, "custom"),
+        HardwareLifecycle("Dell", "C", "2028-12-01", None),
+    ]
+    database.save(software_records, hardware_records)
+    assert database.search_software("nginx") == software_records
+    assert database.search_hardware("Dell") == hardware_records
+
+
+def test_incompatible_cache_requires_refresh(tmp_path: Path) -> None:
+    path = tmp_path / "eol.db"
+    with sqlite3.connect(path) as connection:
+        connection.execute("CREATE TABLE software (name TEXT, version TEXT, eol TEXT)")
+        connection.execute("CREATE TABLE hardware (manufacturer TEXT, model TEXT, eol TEXT)")
+        connection.execute("INSERT INTO software VALUES ('nginx', '1', 'unknown')")
+        connection.execute("INSERT INTO hardware VALUES ('Dell', 'A', 'unknown')")
+    connection.close()
+    original = path.read_bytes()
+    database = Database(path)
+    with pytest.raises(CacheError, match="run --update"):
+        database.search_software("nginx")
+    with pytest.raises(CacheError, match="run --update"):
+        database.search_hardware("Dell")
+    assert path.read_bytes() == original
+    database.save([software()], [hardware()])
+    assert database.search_software("nginx") == [software()]
+    assert database.search_hardware("Dell") == [hardware()]

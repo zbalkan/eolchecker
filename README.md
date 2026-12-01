@@ -46,3 +46,7 @@ Run `eolchecker --help` for all command options. Invoking the command without an
 ## Data sources
 
 Software lifecycle data is retrieved from the [endoflife.date v1 API](https://endoflife.date/docs/api/v1/). Hardware lifecycle data is parsed from the [Hardware Wartung website](https://www.hardwarewartung.com/en/). Upstream source changes or outages cause the update command to fail safely without replacing the active cache.
+
+Software results show the EOL date and the upstream EOL status separately. The status reflects the dataset at refresh time, not a local inference from the date. Hardware results distinguish the end of manufacturer support from the end of service life. Complete dates are shown in ISO 8601 format (YYYY-MM-DD); `unknown` indicates an unspecified value and `not provided` indicates an absent source column. Non-standard or qualified hardware values are represented as `custom`; the update logs the original value and source URL for consultation.
+
+Caches from earlier versions that lack the new lifecycle fields must be refreshed with `eolchecker --update`. No cache migration is necessary. A failed refresh preserves the existing cache.

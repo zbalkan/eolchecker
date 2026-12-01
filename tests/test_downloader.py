@@ -46,8 +46,8 @@ def test_software_download_maps_v1_product_releases() -> None:
                     {
                         "name": "nginx",
                         "releases": [
-                            {"name": "1.26", "eolFrom": "2026-04-23"},
-                            {"name": "1.25", "eolFrom": None},
+                            {"name": "1.26", "eolFrom": "2026-04-23", "isEol": True},
+                            {"name": "1.25", "eolFrom": None, "isEol": False},
                         ],
                     }
                 ],
@@ -60,8 +60,8 @@ def test_software_download_maps_v1_product_releases() -> None:
 
     assert session.urls == ["https://endoflife.date/api/v1/products/full"]
     assert records == [
-        SoftwareLifecycle(name="nginx", version="1.26", eol="2026-04-23"),
-        SoftwareLifecycle(name="nginx", version="1.25", eol="unknown"),
+        SoftwareLifecycle(name="nginx", version="1.26", eol="2026-04-23", is_eol=True),
+        SoftwareLifecycle(name="nginx", version="1.25", eol="unknown", is_eol=False),
     ]
 
 
@@ -92,7 +92,7 @@ def test_hardware_parser_skips_short_and_invalid_rows() -> None:
     serialized = json.loads(downloader.html_to_json(html))
 
     assert records == [
-        HardwareLifecycle(manufacturer="Dell", model="PowerEdge R740", eol="2030-01-01")
+        HardwareLifecycle(manufacturer="Dell", model="PowerEdge R740", end_of_manufacturer_support="2030-01-01")
     ]
     assert serialized == [
         {
@@ -394,3 +394,16 @@ def test_hardware_parser_skips_repeated_body_headers() -> None:
             {"manufacturer": "Dell", "model": "Model", "end_of_service_life": "unknown"},
             {"manufacturer": "Dell", "model": "A", "end_of_service_life": "unknown"},
         ]
+
+
+def test_hardware_custom_values_warn_with_original_source(caplog: pytest.LogCaptureFixture) -> None:
+    url = "https://example.test/vendor"
+    html = (
+        b"<table><thead><tr><th>Manufacturer</th><th>Model</th><th>End-of-service-life</th></tr></thead>"
+        b"<tr><td>Dell</td><td>A</td><td>Best Effort until 01.12.2028</td></tr></table>"
+    )
+    with Downloader() as downloader:
+        records = downloader._parse_hardware_page(html, url)
+    assert records == [HardwareLifecycle("Dell", "A", end_of_service_life="custom")]
+    assert "Best Effort until 01.12.2028" in caplog.text
+    assert url in caplog.text

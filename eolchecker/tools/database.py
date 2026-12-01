@@ -7,6 +7,7 @@ import tempfile
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from ..models import HardwareLifecycle, SoftwareLifecycle
 
@@ -69,24 +70,24 @@ class Database:
         """Return software records whose product name contains the supplied term."""
         query = self._normalized_query(software_name)
         rows = self._fetch_all(
-            "SELECT name, version, eol FROM software WHERE name LIKE ? ESCAPE '!' ORDER BY name, version",
+            "SELECT name, version, eol, is_eol FROM software WHERE name LIKE ? ESCAPE '!' ORDER BY name, version",
             (query,),
         )
-        return [SoftwareLifecycle(name=row[0], version=row[1], eol=row[2]) for row in rows]
+        return [SoftwareLifecycle(row[0], row[1], row[2], None if row[3] is None else bool(row[3])) for row in rows]
 
     def search_hardware(self, hardware_name: str) -> list[HardwareLifecycle]:
         """Return hardware records whose manufacturer or model contains the supplied term."""
         query = self._normalized_query(hardware_name)
         rows = self._fetch_all(
             """
-            SELECT manufacturer, model, eol
+            SELECT manufacturer, model, end_of_manufacturer_support, end_of_service_life
             FROM hardware
             WHERE manufacturer LIKE ? ESCAPE '!' OR model LIKE ? ESCAPE '!'
             ORDER BY manufacturer, model
             """,
             (query, query),
         )
-        return [HardwareLifecycle(manufacturer=row[0], model=row[1], eol=row[2]) for row in rows]
+        return [HardwareLifecycle(row[0], row[1], row[2], row[3]) for row in rows]
 
     def last_updated(self) -> datetime:
         """Return the cache file modification time in UTC."""
@@ -121,18 +122,23 @@ class Database:
         try:
             connection.execute("PRAGMA journal_mode = DELETE")
             connection.execute(
-                "CREATE TABLE software (name TEXT NOT NULL, version TEXT NOT NULL, eol TEXT NOT NULL)"
+                "CREATE TABLE software (name TEXT NOT NULL, version TEXT NOT NULL, eol TEXT NOT NULL, "
+                "is_eol INTEGER CHECK (is_eol IN (0, 1)))"
             )
             connection.execute(
-                "CREATE TABLE hardware (manufacturer TEXT NOT NULL, model TEXT NOT NULL, eol TEXT NOT NULL)"
+                "CREATE TABLE hardware (manufacturer TEXT NOT NULL, model TEXT NOT NULL, "
+                "end_of_manufacturer_support TEXT, end_of_service_life TEXT, "
+                "CHECK (end_of_manufacturer_support IS NOT NULL OR end_of_service_life IS NOT NULL))"
             )
             connection.executemany(
-                "INSERT INTO software (name, version, eol) VALUES (?, ?, ?)",
-                [(record.name, record.version, record.eol) for record in software_records],
+                "INSERT INTO software (name, version, eol, is_eol) VALUES (?, ?, ?, ?)",
+                [(record.name, record.version, record.eol, record.is_eol) for record in software_records],
             )
             connection.executemany(
-                "INSERT INTO hardware (manufacturer, model, eol) VALUES (?, ?, ?)",
-                [(record.manufacturer, record.model, record.eol) for record in hardware_records],
+                "INSERT INTO hardware (manufacturer, model, end_of_manufacturer_support, end_of_service_life) "
+                "VALUES (?, ?, ?, ?)",
+                [(record.manufacturer, record.model, record.end_of_manufacturer_support, record.end_of_service_life)
+                 for record in hardware_records],
             )
             connection.execute("CREATE INDEX software_name_index ON software(name)")
             connection.execute("CREATE INDEX hardware_lookup_index ON hardware(manufacturer, model)")
@@ -144,7 +150,7 @@ class Database:
         finally:
             connection.close()
 
-    def _fetch_all(self, statement: str, parameters: tuple[str, ...]) -> list[tuple[str, ...]]:
+    def _fetch_all(self, statement: str, parameters: tuple[str, ...]) -> list[tuple[Any, ...]]:
         if not self._path.is_file():
             raise CacheError(f"Cache not found at {self._path}; run --update first")
         connection: sqlite3.Connection | None = None
@@ -152,7 +158,9 @@ class Database:
             connection = sqlite3.connect(f"{self._path.resolve().as_uri()}?mode=ro", uri=True)
             return connection.execute(statement, parameters).fetchall()
         except sqlite3.Error as exception:
-            raise CacheError(f"Could not read cache at {self._path}: {exception}") from exception
+            raise CacheError(
+                f"Could not read cache at {self._path}: {exception}; run --update to rebuild the cache"
+            ) from exception
         finally:
             if connection is not None:
                 connection.close()

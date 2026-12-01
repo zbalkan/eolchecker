@@ -283,7 +283,7 @@ class Downloader:
         records: list[HardwareLifecycle] = []
         for row in rows:
             try:
-                records.append(HardwareLifecycle.from_dict(row))
+                records.append(HardwareLifecycle.from_dict(row, source))
             except ValueError as exception:
                 logger.warning("Skipping invalid hardware row from %s: %s", source, exception)
         return records

@@ -18,17 +18,17 @@ HARDWARE_URLS = tuple(
     f"{Downloader.HARDWARE_EOL_URL}/{manufacturer}" for manufacturer in Downloader.HARDWARE_MANUFACTURERS
 )
 SOURCE_URLS = (SOFTWARE_URL, *HARDWARE_URLS)
-NEW_SOFTWARE = SoftwareLifecycle("nginx", "1.26", "2026-04-23")
+NEW_SOFTWARE = SoftwareLifecycle("nginx", "1.26", "2026-04-23", True)
 OLD_SOFTWARE = SoftwareLifecycle("legacy-software", "1.0", "unknown")
 OLD_HARDWARE = HardwareLifecycle("legacy-manufacturer", "legacy-model", "unknown")
 
 SOFTWARE_PAYLOAD = {
-    "result": [{"name": "nginx", "releases": [{"name": "1.26", "eolFrom": "2026-04-23"}]}]
+    "result": [{"name": "nginx", "releases": [{"name": "1.26", "eolFrom": "2026-04-23", "isEol": True}]}]
 }
 
 
 def hardware_record(index: int) -> HardwareLifecycle:
-    return HardwareLifecycle("HP", f"ProLiant {index}", "unknown")
+    return HardwareLifecycle("HP", f"ProLiant {index}", end_of_service_life="unknown")
 
 
 def source_response(url: str, **kwargs: object) -> requests.Response:
@@ -98,6 +98,7 @@ def test_update_cache(tmp_path: Path, existing_cache: bool, capsys: pytest.Captu
         ("connection", HARDWARE_URLS[-1], "Could not retrieve source"),
         ("software_schema", SOFTWARE_URL, "does not contain a product result list"),
         ("software_json", SOFTWARE_URL, "returned invalid JSON"),
+        ("software_status", SOFTWARE_URL, "contains an invalid release"),
         ("hardware_schema", HARDWARE_URLS[0], "contains no recognized data rows"),
         ("hardware_schema", HARDWARE_URLS[-1], "contains no recognized data rows"),
     ],
@@ -122,6 +123,10 @@ def test_source_failure_preserves_cache(
                 response._content = b"{}"
             elif failure == "software_json":
                 response._content = b"{"
+            elif failure == "software_status":
+                response._content = json.dumps({"result": [{"name": "nginx", "releases": [
+                    {"name": "1", "eolFrom": None, "isEol": "false"}
+                ]}]}).encode()
             elif failure == "hardware_schema":
                 response._content = b"<table><tr><td>Unrecognised schema</td></tr></table>"
         return response
