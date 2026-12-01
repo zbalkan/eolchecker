@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 from types import TracebackType
-from typing import Any
+from typing import Any, Self
 
 import pytest
 
@@ -85,7 +85,7 @@ def test_generation_connection_is_closed_before_cache_replacement(
         def __getattr__(self, name: str) -> object:
             return getattr(self._connection, name)
 
-        def __enter__(self) -> TrackingConnection:
+        def __enter__(self) -> Self:
             self._connection.__enter__()
             return self
 

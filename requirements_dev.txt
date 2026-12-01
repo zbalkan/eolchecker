@@ -1,6 +1,6 @@
 bandit>=1.7
 build>=1.2
-mypy==1.15.0
+mypy>=1.15
 pip-audit>=2.7
 pytest>=9.0.3
 ruff>=0.6

@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Self
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class HardwareLifecycle:
     """A validated hardware lifecycle record."""
 
@@ -25,7 +25,7 @@ class HardwareLifecycle:
         return f"{self.manufacturer}, {self.model}: {self.eol}"
 
     @classmethod
-    def from_dict(cls, values: Mapping[str, Any]) -> HardwareLifecycle:
+    def from_dict(cls, values: Mapping[str, object]) -> Self:
         """Create a record from normalized or legacy hardware source columns."""
         manufacturer = cls._required_value(values, "manufacturer", "manuf.")
         model = cls._required_value(values, "model")
@@ -40,14 +40,14 @@ class HardwareLifecycle:
         return cls(manufacturer=manufacturer, model=model, eol=eol)
 
     @staticmethod
-    def _required_value(values: Mapping[str, Any], *keys: str) -> str:
+    def _required_value(values: Mapping[str, object], *keys: str) -> str:
         value = HardwareLifecycle._optional_value(values, *keys)
         if value == "unknown":
             raise ValueError(f"Hardware source is missing required field {keys[0]!r}")
         return value
 
     @staticmethod
-    def _optional_value(values: Mapping[str, Any], *keys: str) -> str:
+    def _optional_value(values: Mapping[str, object], *keys: str) -> str:
         for key in keys:
             value = values.get(key)
             if value is not None and str(value).strip():

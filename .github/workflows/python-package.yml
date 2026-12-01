@@ -33,7 +33,7 @@ jobs:
         run: python -m mypy
 
       - name: Vermin
-        run: vermin --target=3.9- --violations eolchecker tests
+        run: vermin --target=3.13- --violations eolchecker tests
 
       - name: Bandit
         run: python -m bandit -r eolchecker

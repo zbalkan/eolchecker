@@ -10,7 +10,7 @@ Install from PyPI with `pip` or, preferably for a command-line application, [`pi
 pipx install eolchecker
 ```
 
-The package supports Python 3.9 or later.
+The package supports Python 3.13 or later.
 
 ## Usage
 

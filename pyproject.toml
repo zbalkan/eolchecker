@@ -3,26 +3,25 @@ name = "eolchecker"
 description = "A local command-line cache and query tool for software and hardware lifecycle data."
 readme = "README.md"
 version = "0.2.0"
-requires-python = ">=3.9"
-license = { file = "LICENSE.md" }
+requires-python = ">=3.13"
+license = "MIT"
+license-files = ["LICENSE.md"]
 keywords = ["eol", "lifecycle", "inventory"]
 authors = [{ name = "Zafer Balkan", email = "zafer@zaferbalkan.com" }]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
-    "License :: OSI Approved :: MIT License",
     "Topic :: System :: Systems Administration",
     "Intended Audience :: System Administrators",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
     "beautifulsoup4>=4.11,<5",
-    "requests>=2.28,<3",
+    "requests>=2.33.0,<3",
+    "urllib3>=2.8.0,<3",
 ]
 
 [project.urls]
@@ -36,14 +35,14 @@ testpaths = ["tests"]
 addopts = "-ra"
 
 [tool.ruff]
-target-version = "py39"
+target-version = "py313"
 line-length = 120
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.mypy]
-python_version = "3.9"
+python_version = "3.13"
 warn_return_any = true
 warn_unused_configs = true
 warn_unreachable = true
@@ -52,10 +51,6 @@ no_implicit_optional = true
 strict_equality = true
 files = ["eolchecker", "tests"]
 
-[[tool.mypy.overrides]]
-module = ["pytest", "pytest.*", "_pytest", "_pytest.*"]
-follow_imports = "skip"
-
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"

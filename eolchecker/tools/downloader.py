@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Mapping
-from typing import Any, Final
+from typing import Any, Final, Self
 
 import requests
 from bs4 import BeautifulSoup, Tag
@@ -46,7 +46,7 @@ class Downloader:
         self._owns_session = session is None
         self._timeout = timeout
 
-    def __enter__(self) -> Downloader:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_: object) -> None:
@@ -169,7 +169,7 @@ class Downloader:
                     continue
                 values = {
                     header: cell.get_text(" ", strip=True)
-                    for header, cell in zip(headers, cells)
+                    for header, cell in zip(headers, cells, strict=True)
                 }
                 if any(not values[column] for column in self._REQUIRED_HARDWARE_COLUMNS):
                     logger.warning("Skipping hardware row from %s with blank required values", source)

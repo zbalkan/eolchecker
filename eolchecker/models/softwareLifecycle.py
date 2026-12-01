@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Self
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SoftwareLifecycle:
     """A validated software release lifecycle record."""
 
@@ -26,8 +26,8 @@ class SoftwareLifecycle:
 
     @classmethod
     def from_v1_release(
-        cls, product_name: str, release: Mapping[str, Any]
-    ) -> SoftwareLifecycle:
+        cls, product_name: str, release: Mapping[str, object]
+    ) -> Self:
         """Create a lifecycle record from an endoflife.date v1 release object."""
         version = str(release.get("name") or release.get("label") or "").strip()
         eol_value = release.get("eolFrom")
