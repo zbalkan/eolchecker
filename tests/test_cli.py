@@ -32,7 +32,9 @@ def test_missing_cache_query_is_read_only(tmp_path: Path, capsys: pytest.Capture
     assert not cache_path.exists()
 
 
-def test_update_persists_downloaded_records(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_update_persists_downloaded_records(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     cache_path = tmp_path / "eol.db"
 
     class StubDownloader:
