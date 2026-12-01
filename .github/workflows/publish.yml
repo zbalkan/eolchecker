@@ -41,8 +41,37 @@ jobs:
       - run: python -m pip install --upgrade build twine
       - run: python -m build
       - run: python -m twine check --strict dist/*
-      - run: python -m pip install --force-reinstall dist/*.whl
-      - run: eolchecker  --help
+      - name: Install exact publication wheel in a clean environment
+        run: |
+          python -m venv "$RUNNER_TEMP/release-wheel"
+          "$RUNNER_TEMP/release-wheel/bin/python" -m pip install dist/*.whl
+          "$RUNNER_TEMP/release-wheel/bin/python" -m pip check
+          "$RUNNER_TEMP/release-wheel/bin/python" -m pip freeze --exclude eolchecker > "$RUNNER_TEMP/release-runtime.txt"
+      - name: Install regression and audit tools
+        run: |
+          "$RUNNER_TEMP/release-wheel/bin/python" -m pip install "pytest>=9.0.3"
+          "$RUNNER_TEMP/release-wheel/bin/python" -m pip check
+          python -m pip install "pip-audit>=2.7"
+      - name: Test installed publication wheel
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$RUNNER_TEMP/release-wheel/bin/python" -c "import eolchecker, sys; from pathlib import Path; assert Path(eolchecker.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()); print(eolchecker.__file__)"
+          "$RUNNER_TEMP/release-wheel/bin/python" -m pytest --import-mode=importlib "$GITHUB_WORKSPACE/tests"
+          "$RUNNER_TEMP/release-wheel/bin/eolchecker" --help
+          "$RUNNER_TEMP/release-wheel/bin/python" -m eolchecker.eolchecker --help
+      - name: Audit publication wheel runtime dependencies
+        run: python -m pip_audit -r "$RUNNER_TEMP/release-runtime.txt" --no-deps --disable-pip
+      - name: Install source distribution in a clean environment
+        run: |
+          python -m venv "$RUNNER_TEMP/release-sdist"
+          "$RUNNER_TEMP/release-sdist/bin/python" -m pip install dist/*.tar.gz
+          "$RUNNER_TEMP/release-sdist/bin/python" -m pip check
+      - name: Verify installed source distribution
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$RUNNER_TEMP/release-sdist/bin/python" -c "import eolchecker, sys; from pathlib import Path; assert Path(eolchecker.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()); print(eolchecker.__file__)"
+          "$RUNNER_TEMP/release-sdist/bin/eolchecker" --help
+          "$RUNNER_TEMP/release-sdist/bin/python" -m eolchecker.eolchecker --help
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: python-package-distributions

@@ -145,7 +145,7 @@ def test_source_failure_preserves_cache(
 
 
 @pytest.mark.parametrize("existing_cache", [False, True])
-@pytest.mark.parametrize("failure", ["generation", "replacement"])
+@pytest.mark.parametrize("failure", ["allocation", "generation", "replacement"])
 def test_storage_failure_preserves_cache(
     tmp_path: Path,
     existing_cache: bool,
@@ -175,7 +175,12 @@ def test_storage_failure_preserves_cache(
         ]
         raise OSError("simulated replacement failure")
 
-    if failure == "generation":
+    def fail_allocation(**_: object) -> tuple[int, str]:
+        raise OSError("simulated allocation failure")
+
+    if failure == "allocation":
+        monkeypatch.setattr(database_module.tempfile, "mkstemp", fail_allocation)
+    elif failure == "generation":
         monkeypatch.setattr(Database, "_build_generation", staticmethod(fail_generation))
     else:
         monkeypatch.setattr(database_module.os, "replace", fail_replacement)
@@ -188,6 +193,18 @@ def test_storage_failure_preserves_cache(
     assert f"simulated {failure} failure" in captured.err
     assert "Updated lifecycle cache:" not in captured.out
     assert [call.args[0] for call in mock_get.call_args_list] == list(SOURCE_URLS)
-    assert len(temporary_paths) == 1
-    assert not temporary_paths[0].exists()
+    if failure == "allocation":
+        assert not temporary_paths
+    else:
+        assert len(temporary_paths) == 1
+        assert not temporary_paths[0].exists()
     assert_preserved(path, original)
+
+
+def test_invalid_cache_parent_returns_operational_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    parent = tmp_path / "not-a-directory"
+    parent.write_text("existing file", encoding="utf-8")
+    with patch("requests.Session.get", side_effect=source_response):
+        assert main(["--update", "--cache-path", str(parent / "eol.db")]) == 3
+    assert "Could not safely replace cache" in capsys.readouterr().err
+    assert parent.read_text(encoding="utf-8") == "existing file"

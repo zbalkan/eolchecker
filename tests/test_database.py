@@ -169,3 +169,29 @@ def test_incompatible_cache_requires_refresh(tmp_path: Path) -> None:
     database.save([software()], [hardware()])
     assert database.search_software("nginx") == [software()]
     assert database.search_hardware("Dell") == [hardware()]
+
+
+@pytest.mark.parametrize(
+    ("statement", "table"),
+    [
+        ("UPDATE software SET eol = 'invalid-date'", "software"),
+        ("UPDATE software SET is_eol = 2", "software"),
+        ("UPDATE hardware SET end_of_manufacturer_support = 'invalid-date'", "hardware"),
+    ],
+)
+def test_invalid_cached_lifecycle_value_requires_refresh(tmp_path: Path, statement: str, table: str) -> None:
+    path = tmp_path / "eol.db"
+    database = Database(path)
+    database.save([software()], [hardware()])
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA ignore_check_constraints = ON")
+        connection.execute(statement)
+        connection.commit()
+    finally:
+        connection.close()
+    with pytest.raises(CacheError, match="run --update"):
+        if table == "software":
+            database.search_software("nginx")
+        else:
+            database.search_hardware("Dell")

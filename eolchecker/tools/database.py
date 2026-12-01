@@ -38,16 +38,16 @@ class Database:
         hardware_records = list(hardware_list)
         self._validate_records(software_records, hardware_records)
 
-        self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        descriptor, temporary_name = tempfile.mkstemp(
-            dir=self._path.parent,
-            prefix=f".{self._path.name}.",
-            suffix=".tmp",
-        )
-        os.close(descriptor)
-        temporary_path = Path(temporary_name)
-
+        temporary_path: Path | None = None
         try:
+            self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            descriptor, temporary_name = tempfile.mkstemp(
+                dir=self._path.parent,
+                prefix=f".{self._path.name}.",
+                suffix=".tmp",
+            )
+            temporary_path = Path(temporary_name)
+            os.close(descriptor)
             self._build_generation(temporary_path, software_records, hardware_records)
             os.replace(temporary_path, self._path)
             logger.info(
@@ -60,7 +60,7 @@ class Database:
         except (OSError, sqlite3.Error) as exception:
             raise CacheError(f"Could not safely replace cache at {self._path}: {exception}") from exception
         finally:
-            if temporary_path.exists():
+            if temporary_path is not None:
                 try:
                     temporary_path.unlink(missing_ok=True)
                 except OSError as exception:
@@ -73,7 +73,17 @@ class Database:
             "SELECT name, version, eol, is_eol FROM software WHERE name LIKE ? ESCAPE '!' ORDER BY name, version",
             (query,),
         )
-        return [SoftwareLifecycle(row[0], row[1], row[2], None if row[3] is None else bool(row[3])) for row in rows]
+        try:
+            records: list[SoftwareLifecycle] = []
+            for name, version, eol, status in rows:
+                if status not in (None, 0, 1):
+                    raise ValueError("Invalid cached EOL status")
+                records.append(SoftwareLifecycle(name, version, eol, None if status is None else bool(status)))
+            return records
+        except (ValueError, TypeError, AttributeError) as exception:
+            raise CacheError(
+                f"Invalid software cache at {self._path}; run --update to rebuild the cache"
+            ) from exception
 
     def search_hardware(self, hardware_name: str) -> list[HardwareLifecycle]:
         """Return hardware records whose manufacturer or model contains the supplied term."""
@@ -87,7 +97,12 @@ class Database:
             """,
             (query, query),
         )
-        return [HardwareLifecycle(row[0], row[1], row[2], row[3]) for row in rows]
+        try:
+            return [HardwareLifecycle(row[0], row[1], row[2], row[3]) for row in rows]
+        except (ValueError, TypeError, AttributeError) as exception:
+            raise CacheError(
+                f"Invalid hardware cache at {self._path}; run --update to rebuild the cache"
+            ) from exception
 
     def last_updated(self) -> datetime:
         """Return the cache file modification time in UTC."""
@@ -140,6 +155,7 @@ class Database:
                 [(record.manufacturer, record.model, record.end_of_manufacturer_support, record.end_of_service_life)
                  for record in hardware_records],
             )
+            # Leading-wildcard searches scan these indexes, but they assist ORDER BY.
             connection.execute("CREATE INDEX software_name_index ON software(name)")
             connection.execute("CREATE INDEX hardware_lookup_index ON hardware(manufacturer, model)")
             software_count = connection.execute("SELECT COUNT(*) FROM software").fetchone()[0]

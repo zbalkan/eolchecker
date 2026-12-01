@@ -10,7 +10,7 @@ Install from PyPI with `pip` or, preferably for a command-line application, [`pi
 pipx install eolchecker
 ```
 
-The package supports Python 3.13 or later.
+The package supports Python 3.13 or later. Use a security-maintained Python interpreter.
 
 ## Usage
 
@@ -45,8 +45,14 @@ Run `eolchecker --help` for all command options. Invoking the command without an
 
 ## Data sources
 
-Software lifecycle data is retrieved from the [endoflife.date v1 API](https://endoflife.date/docs/api/v1/). Hardware lifecycle data is parsed from the [Hardware Wartung website](https://www.hardwarewartung.com/en/). Upstream source changes or outages cause the update command to fail safely without replacing the active cache.
+Software lifecycle data is retrieved from the [endoflife.date v1 API](https://endoflife.date/docs/api/v1/). Hardware lifecycle data is parsed from the [Hardware Wartung website](https://www.hardwarewartung.com/en/). A failed required source retrieval, malformed software dataset or hardware page without usable records prevents cache replacement. Malformed individual hardware rows are skipped with diagnostics.
 
-Software results show the EOL date and the upstream EOL status separately. The status reflects the dataset at refresh time, not a local inference from the date. Hardware results distinguish the end of manufacturer support from the end of service life. Complete dates are shown in ISO 8601 format (YYYY-MM-DD); `unknown` indicates an unspecified value and `not provided` indicates an absent source column. Non-standard or qualified hardware values are represented as `custom`; the update logs the original value and source URL for consultation.
+Software results show the EOL date and the upstream EOL status separately. The status reflects the dataset at refresh time, not a local inference from the date. Hardware results distinguish the end of manufacturer support from the end of service life. Complete dates are shown in ISO 8601 format (YYYY-MM-DD); `unknown` indicates an unspecified value and `not provided` indicates an absent source column. Non-standard, qualified or invalid calendar values are represented as `custom`; the update logs the original value and source URL for consultation.
 
 Caches from earlier versions that lack the new lifecycle fields must be refreshed with `eolchecker --update`. No cache migration is necessary. A failed refresh preserves the existing cache.
+
+## Operational behaviour
+
+The CLI is an informational tool, not an authoritative support entitlement checker. Confirm lifecycle decisions with the relevant vendor. Exit codes: 0 for successful operations (including no matches), 2 for invalid arguments, 3 for source or cache failures, and 130 for cancellation. Use `--verbose` for diagnostic logging.
+
+See [CHANGELOG.md](CHANGELOG.md) for release changes.
