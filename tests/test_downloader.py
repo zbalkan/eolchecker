@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import json
+from importlib.metadata import version
 from typing import Any
+from unittest.mock import patch
 
 import pytest
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.response import HTTPResponse
 
 from eolchecker.models import HardwareLifecycle, SoftwareLifecycle
 from eolchecker.tools.downloader import Downloader, SourceError
@@ -27,7 +32,7 @@ class FakeSession:
         self.response = response
         self.urls: list[str] = []
 
-    def get(self, url: str, timeout: tuple[float, float]) -> FakeResponse:
+    def get(self, url: str, timeout: tuple[float, float], **kwargs: object) -> FakeResponse:
         self.urls.append(url)
         return self.response
 
@@ -199,3 +204,65 @@ def test_hardware_parser_promotes_valid_first_data_row() -> None:
         assert json.loads(downloader.html_to_json(html)) == [
             {"manufacturer": "HP", "model": "ProLiant", "end_of_service_life": "unknown"}
         ]
+
+
+def test_retry_after_is_bounded_and_version_is_current() -> None:
+    with Downloader() as downloader:
+        adapter = downloader._session.get_adapter("https://example.test")
+        assert isinstance(adapter, HTTPAdapter)
+        retry = adapter.max_retries
+        assert retry.get_retry_after(HTTPResponse(headers={"Retry-After": "86400"})) == 30
+        assert retry.get_retry_after(HTTPResponse(headers={"Retry-After": "5"})) == 5
+        assert downloader._session.headers["User-Agent"] == f"eolchecker/{version('eolchecker')}"
+
+
+@pytest.mark.parametrize(
+    "redirect_chain",
+    [
+        ("http://example.test/plain",),
+        ("HTTP://example.test/plain",),
+        ("https://other.example.test/next", "http://example.test/plain"),
+    ],
+)
+def test_redirect_downgrade_blocked_before_request(redirect_chain: tuple[str, ...]) -> None:
+    urls: list[str] = []
+
+    def send(request: requests.PreparedRequest, **kwargs: Any) -> requests.Response:
+        assert request.url is not None
+        urls.append(request.url)
+        response = requests.Response()
+        response.request = request
+        response.url = request.url
+        response.status_code = 302
+        response.headers["Location"] = redirect_chain[len(urls) - 1]
+        response._content = b""
+        assert response.content == b""
+        return response
+
+    with Downloader() as downloader, patch.object(HTTPAdapter, "send", side_effect=send):
+        with pytest.raises(SourceError, match="non-HTTPS"):
+            downloader._get_response("https://example.test/start")
+    assert urls == ["https://example.test/start", *redirect_chain[:-1]]
+
+
+@pytest.mark.parametrize("final_location", ["https://other.example.test/final", "/final", "//other.example.test/final"])
+def test_https_redirect_preserved(final_location: str) -> None:
+    urls: list[str] = []
+
+    def send(request: requests.PreparedRequest, **kwargs: Any) -> requests.Response:
+        assert request.url is not None
+        urls.append(request.url)
+        response = requests.Response()
+        response.request = request
+        response.url = request.url
+        response.status_code = 302 if len(urls) == 1 else 200
+        if response.status_code == 302:
+            response.headers["Location"] = final_location
+        response._content = b""
+        assert response.content == b""
+        return response
+
+    with Downloader() as downloader, patch.object(HTTPAdapter, "send", side_effect=send):
+        assert downloader._get_response("https://example.test/start").status_code == 200
+    assert len(urls) == 2
+    assert all(url.startswith("https://") for url in urls)

@@ -33,11 +33,13 @@ Update and query in one command:
 eolchecker --update --software nginx
 ```
 
-The default cache path is `$XDG_CACHE_HOME/eolchecker/eol.db`, or `~/.cache/eolchecker/eol.db` when `XDG_CACHE_HOME` is unset. Use `--cache-path` to select another location:
+The default cache path is `$XDG_CACHE_HOME/eolchecker/eol.db`, or `~/.cache/eolchecker/eol.db` when `XDG_CACHE_HOME` is unset, empty or relative. Use `--cache-path` to select another location:
 
 ```bash
 eolchecker --cache-path /srv/eolchecker/eol.db --software nginx
 ```
+
+Search terms are literal substrings and must not be blank. A missing cache produces an operational error with a refresh instruction; an existing cache with no matches is not an error. Successful operations display the cache file modification time in UTC as an approximation of its last update.
 
 Run `eolchecker --help` for all command options. Invoking the command without an operation displays help and does not access the network or create cache files.
 

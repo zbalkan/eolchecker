@@ -50,11 +50,15 @@ def test_failed_generation_build_preserves_active_cache(
     assert database.search_hardware("PowerEdge") == [hardware()]
 
 
-def test_searching_a_missing_or_empty_cache_returns_no_records(tmp_path: Path) -> None:
-    database = Database(tmp_path / "missing.db")
+def test_searching_a_missing_cache_raises_operational_error(tmp_path: Path) -> None:
+    path = tmp_path / "missing.db"
+    database = Database(path)
 
-    assert database.search_software("nginx") == []
-    assert database.search_hardware("PowerEdge") == []
+    with pytest.raises(CacheError, match="run --update"):
+        database.search_software("nginx")
+    with pytest.raises(CacheError, match="run --update"):
+        database.search_hardware("PowerEdge")
+    assert not path.exists()
 
 
 def test_successful_refresh_replaces_the_whole_generation(tmp_path: Path) -> None:
@@ -114,3 +118,17 @@ def test_generation_connection_is_closed_before_cache_replacement(
 
     assert len(connections) == 1
     assert connections[0].closed
+
+
+@pytest.mark.parametrize("term", ["%", "_", "!"])
+def test_search_metacharacters_are_literal(tmp_path: Path, term: str) -> None:
+    database = Database(tmp_path / "eol.db")
+    matching_software = software(f"literal{term}value")
+    matching_hardware = hardware(f"literal{term}value")
+    manufacturer_match = HardwareLifecycle(f"vendor{term}name", "model", "unknown")
+    database.save([matching_software, software("literalXvalue")],
+                  [matching_hardware, manufacturer_match, hardware("literalXvalue")])
+    assert database.search_software(term) == [matching_software]
+    assert database.search_hardware(term) == [matching_hardware, manufacturer_match]
+    assert len(database.search_software("")) == 2
+    assert len(database.search_hardware("")) == 3

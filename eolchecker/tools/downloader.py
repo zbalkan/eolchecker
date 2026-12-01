@@ -5,11 +5,13 @@ import logging
 from collections.abc import Mapping
 from html.parser import HTMLParser
 from typing import Any, Final, Self
+from urllib.parse import urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from .. import __version__
 from ..models import HardwareLifecycle, SoftwareLifecycle
 
 logger = logging.getLogger(__name__)
@@ -217,11 +219,24 @@ class Downloader:
 
     def _get_response(self, url: str) -> requests.Response:
         try:
-            response = self._session.get(url, timeout=self._timeout)
+            response = self._session.get(url, timeout=self._timeout, hooks={"response": [self._require_https_redirect]})
             response.raise_for_status()
             return response
         except requests.RequestException as exception:
             raise SourceError(f"Could not retrieve source {url}: {exception}") from exception
+
+    @staticmethod
+    def _require_https_redirect(response: requests.Response, **_: Any) -> None:
+        # Requests invokes response hooks before following each redirect.
+        if response.is_redirect:
+            try:
+                scheme = urlsplit(response.headers["Location"].lstrip()).scheme
+            except ValueError as exception:
+                response.close()
+                raise SourceError("Source returned an invalid redirect URL") from exception
+            if scheme and scheme != "https":
+                response.close()
+                raise SourceError("Source attempted a redirect to a non-HTTPS URL")
 
     def _parse_hardware_page(self, content: bytes, source: str) -> list[HardwareLifecycle]:
         rows = self._extract_hardware_rows(content, source)
@@ -357,9 +372,10 @@ class Downloader:
             status_forcelist=(429, 500, 502, 503, 504),
             backoff_factor=0.5,
             respect_retry_after_header=True,
+            retry_after_max=30,
             raise_on_status=False,
         )
         session = requests.Session()
-        session.headers.update({"User-Agent": "eolchecker/0.2.0"})
+        session.headers.update({"User-Agent": f"eolchecker/{__version__}"})
         session.mount("https://", HTTPAdapter(max_retries=retry))
         return session

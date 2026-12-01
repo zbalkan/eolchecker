@@ -5,6 +5,7 @@ import os
 import sqlite3
 import tempfile
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..models import HardwareLifecycle, SoftwareLifecycle
@@ -68,7 +69,7 @@ class Database:
         """Return software records whose product name contains the supplied term."""
         query = self._normalized_query(software_name)
         rows = self._fetch_all(
-            "SELECT name, version, eol FROM software WHERE name LIKE ? ORDER BY name, version",
+            "SELECT name, version, eol FROM software WHERE name LIKE ? ESCAPE '!' ORDER BY name, version",
             (query,),
         )
         return [SoftwareLifecycle(name=row[0], version=row[1], eol=row[2]) for row in rows]
@@ -80,12 +81,19 @@ class Database:
             """
             SELECT manufacturer, model, eol
             FROM hardware
-            WHERE manufacturer LIKE ? OR model LIKE ?
+            WHERE manufacturer LIKE ? ESCAPE '!' OR model LIKE ? ESCAPE '!'
             ORDER BY manufacturer, model
             """,
             (query, query),
         )
         return [HardwareLifecycle(manufacturer=row[0], model=row[1], eol=row[2]) for row in rows]
+
+    def last_updated(self) -> datetime:
+        """Return the cache file modification time in UTC."""
+        try:
+            return datetime.fromtimestamp(self._path.stat().st_mtime, UTC)
+        except OSError as exception:
+            raise CacheError(f"Could not read cache timestamp at {self._path}: {exception}") from exception
 
     def close(self) -> None:
         """Retain the previous public API; connections are scoped per operation."""
@@ -138,7 +146,7 @@ class Database:
 
     def _fetch_all(self, statement: str, parameters: tuple[str, ...]) -> list[tuple[str, ...]]:
         if not self._path.is_file():
-            return []
+            raise CacheError(f"Cache not found at {self._path}; run --update first")
         connection: sqlite3.Connection | None = None
         try:
             connection = sqlite3.connect(f"{self._path.resolve().as_uri()}?mode=ro", uri=True)
@@ -151,4 +159,5 @@ class Database:
 
     @staticmethod
     def _normalized_query(value: str) -> str:
-        return f"%{value.strip()}%"
+        escaped = value.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        return f"%{escaped}%"
