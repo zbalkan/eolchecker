@@ -102,3 +102,58 @@ jobs:
 
       - name: Audit runtime dependencies
         run: python -m pip_audit -r runtime-resolved.txt --no-deps --disable-pip
+
+  locked-test:
+    needs: quality
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      LC_ALL: C
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: python-package-distributions
+          path: dist/
+
+      - name: Install built wheel with locked runtime dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/locked-runtime"
+          "$RUNNER_TEMP/locked-runtime/bin/python" -m pip install -c requirements_locked.txt dist/*.whl
+          "$RUNNER_TEMP/locked-runtime/bin/python" -m pip check
+
+      - name: Verify exact runtime dependency inventory
+        run: |
+          "$RUNNER_TEMP/locked-runtime/bin/python" -m pip freeze --exclude eolchecker | tr '_' '-' | sort > "$RUNNER_TEMP/locked-runtime-resolved.txt"
+          cat "$RUNNER_TEMP/locked-runtime-resolved.txt"
+          diff -u <(sort requirements_locked.txt) "$RUNNER_TEMP/locked-runtime-resolved.txt"
+
+      - name: Install test tool without changing locked dependencies
+        run: |
+          "$RUNNER_TEMP/locked-runtime/bin/python" -m pip install -c requirements_locked.txt "pytest>=9.0.3"
+          "$RUNNER_TEMP/locked-runtime/bin/python" -m pip check
+          "$RUNNER_TEMP/locked-runtime/bin/python" -m pip freeze --exclude eolchecker | tr '_' '-' | sort > "$RUNNER_TEMP/locked-test-resolved.txt"
+          diff -u "$RUNNER_TEMP/locked-runtime-resolved.txt" <(comm -12 "$RUNNER_TEMP/locked-runtime-resolved.txt" "$RUNNER_TEMP/locked-test-resolved.txt")
+
+      - name: Pytest against locked installed wheel
+        working-directory: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/locked-runtime/bin/python" -m pytest --import-mode=importlib "${{ github.workspace }}/tests"'
+
+      - name: CLI smoke test
+        working-directory: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/locked-runtime/bin/eolchecker" --help'
+
+      # Audit tools use the setup-python environment, not the locked runtime.
+      - name: Install audit tool
+        run: python -m pip install "pip-audit>=2.7"
+
+      - name: Audit verified locked runtime dependencies
+        run: python -m pip_audit -r "$RUNNER_TEMP/locked-runtime-resolved.txt" --no-deps --disable-pip
