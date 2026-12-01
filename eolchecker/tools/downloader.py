@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Mapping
+from html.parser import HTMLParser
 from typing import Any, Final, Self
 
 import requests
-from bs4 import BeautifulSoup, Tag
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -17,6 +17,94 @@ logger = logging.getLogger(__name__)
 
 class SourceError(RuntimeError):
     """Raised when an upstream source cannot provide a validated dataset."""
+
+
+class _TableState:
+    def __init__(self) -> None:
+        self.headers: list[str] = []
+        self.rows: list[list[str]] = []
+        self.row: list[str] | None = None
+        self.cell: str | None = None
+        self.parts: list[str] = []
+        self.in_head = False
+        self.seen_head = False
+
+    def flush_row(self) -> None:
+        if self.row:
+            self.rows.append(self.row)
+        self.row = None
+        self.cell = None
+
+
+class _TableParser(HTMLParser):
+    """Extract tables independently, including nested tables, without duplicating rows."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.tables: list[tuple[list[str], list[list[str]]]] = []
+        self._stack: list[_TableState] = []
+        self._ignored: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"script", "style", "template"}:
+            self._ignored.append(tag)
+            return
+        if self._ignored:
+            return
+        if tag == "table":
+            self._stack.append(_TableState())
+            return
+        if not self._stack:
+            return
+        state = self._stack[-1]
+        if tag == "thead":
+            state.in_head = not state.seen_head
+            state.seen_head = True
+        elif tag == "tr":
+            state.flush_row()
+            state.row = []
+        elif (tag == "th" and state.in_head) or (tag == "td" and state.row is not None):
+            state.cell = tag
+            state.parts = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._ignored:
+            if tag == self._ignored[-1]:
+                self._ignored.pop()
+            return
+        if not self._stack:
+            return
+        state = self._stack[-1]
+        if tag == state.cell:
+            value = " ".join(state.parts)
+            if tag == "th":
+                state.headers.append(value)
+            elif state.row is not None:
+                state.row.append(value)
+            state.cell = None
+        elif tag == "tr":
+            state.flush_row()
+        elif tag == "thead":
+            state.in_head = False
+        elif tag == "table":
+            self._flush_table()
+
+    def handle_data(self, data: str) -> None:
+        if self._stack and not self._ignored and data.strip():
+            state = self._stack[-1]
+            if state.cell is not None:
+                state.parts.append(data.strip())
+
+    def _flush_table(self) -> None:
+        state = self._stack.pop()
+        state.flush_row()
+        self.tables.append((state.headers, state.rows))
+
+    def close(self) -> None:
+        super().close()
+        while self._stack:
+            self._flush_table()
+        self._ignored.clear()
 
 
 class Downloader:
@@ -36,6 +124,11 @@ class Downloader:
         "hitachi-end-of-life-en",
     )
     _REQUIRED_HARDWARE_COLUMNS: Final[frozenset[str]] = frozenset({"manufacturer", "model"})
+
+    _HARDWARE_EOL_COLUMNS = frozenset({
+        "end_of_manufacturer_support",
+        "end_of_service_life",
+    })
 
     def __init__(
         self,
@@ -141,70 +234,117 @@ class Downloader:
         return records
 
     def _extract_hardware_rows(self, content: bytes, source: str) -> list[dict[str, str]]:
-        soup = BeautifulSoup(content, "html.parser")
+        parser = _TableParser()
+        try:
+            decoded = content.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            response = requests.Response()
+            response._content = content
+            encoding = response.apparent_encoding
+            try:
+                decoded = content.decode(encoding or "cp1252")
+            except (UnicodeDecodeError, LookupError) as exception:
+                raise SourceError(f"Could not decode hardware source {source}: {exception}") from exception
+        parser.feed(decoded)
+        parser.close()
         rows: list[dict[str, str]] = []
-        tables = soup.find_all("table")
+        tables = parser.tables
         if not tables:
             raise SourceError(f"Hardware source {source} contains no tables")
+        logger.debug("Source: %s", source)
+        logger.debug("Extracted tables: %d", len(tables))
 
-        for table in tables:
-            if not isinstance(table, Tag):
+        for table_index, (raw_headers, table_rows) in enumerate(tables, start=1):
+            headers = [self._normalize_hardware_header(header) for header in raw_headers]
+            logger.debug("Processing table %d", table_index)
+            logger.debug("Extracted rows: %d", len(table_rows))
+
+            # Some sources render empty TH elements and put actual headers in
+            # the first TD row. Promote that row only after schema validation.
+            if not self._valid_hardware_schema(headers) and table_rows:
+                candidate = [self._normalize_hardware_header(cell) for cell in table_rows[0]]
+                if self._valid_hardware_schema(candidate):
+                    logger.debug("Table %d: using first row as headers: %r", table_index, table_rows[0])
+                    headers = candidate
+                    table_rows = table_rows[1:]
+
+            if not self._valid_hardware_schema(headers):
+                logger.debug("Rejected table %d: invalid hardware schema: %r", table_index, headers)
                 continue
-            headers = self._headers_for_table(table)
-            if not headers or not self._REQUIRED_HARDWARE_COLUMNS.issubset(headers):
-                continue
-            for row in table.find_all("tr"):
-                if not isinstance(row, Tag):
-                    continue
-                cells = row.find_all("td", recursive=False)
-                if not cells:
-                    continue
+
+            logger.debug("Effective headers: %r", headers)
+
+            accepted_rows = 0
+
+            for row_index, cells in enumerate(table_rows, start=1):
                 if len(cells) != len(headers):
                     logger.warning(
-                        "Skipping malformed hardware row from %s: expected %s cells, received %s",
+                        "Skipping malformed hardware row from %s: table %d, row %d, expected %d cells, received %d",
                         source,
+                        table_index,
+                        row_index,
                         len(headers),
                         len(cells),
                     )
+                    logger.debug("Rejected row content: %r", cells)
                     continue
+
                 values = {
-                    header: cell.get_text(" ", strip=True)
-                    for header, cell in zip(headers, cells, strict=True)
+                    header: cell for header, cell in zip(headers, cells, strict=True) if header is not None
                 }
-                if any(not values[column] for column in self._REQUIRED_HARDWARE_COLUMNS):
-                    logger.warning("Skipping hardware row from %s with blank required values", source)
+
+                blank = [column for column in self._REQUIRED_HARDWARE_COLUMNS if not values[column]]
+
+                if blank:
+                    logger.warning(
+                        "Skipping hardware row from %s: table %d, row %d, blank required columns %r",
+                        source,
+                        table_index,
+                        row_index,
+                        blank,
+                    )
+                    logger.debug("Rejected row content: %r", values)
                     continue
+
                 rows.append(values)
+                accepted_rows += 1
+
+            logger.debug(
+                "Table %d: accepted %d of %d rows",
+                table_index,
+                accepted_rows,
+                len(table_rows),
+            )
+
+        logger.debug("Total accepted hardware rows from %s: %d", source, len(rows))
 
         if not rows:
             raise SourceError(f"Hardware source {source} contains no recognized data rows")
+
         return rows
 
-    @staticmethod
-    def _headers_for_table(table: Tag) -> list[str]:
-        header_row = table.find("thead")
-        if not isinstance(header_row, Tag):
-            return []
-        headers = header_row.find_all("th")
-        normalized_headers = [
-            Downloader._normalize_hardware_header(header.get_text(" ", strip=True))
-            for header in headers
-        ]
-        if not normalized_headers or len(set(normalized_headers)) != len(normalized_headers):
-            return []
-        return normalized_headers
+    @classmethod
+    def _valid_hardware_schema(cls, headers: list[str | None]) -> bool:
+        recognized = [header for header in headers if header is not None]
+        return (
+            cls._REQUIRED_HARDWARE_COLUMNS.issubset(recognized)
+            and not cls._HARDWARE_EOL_COLUMNS.isdisjoint(recognized)
+            and len(set(recognized)) == len(recognized)
+        )
 
     @staticmethod
-    def _normalize_hardware_header(value: str) -> str:
+    def _normalize_hardware_header(value: str) -> str | None:
         normalized = " ".join(value.casefold().split())
         aliases = {
             "manuf.": "manufacturer",
             "manufacturer": "manufacturer",
+            "manufacturer (manuf.)": "manufacturer",
+            "end of service life (eosl)": "end_of_service_life",
             "model": "model",
             "end of manufacturer support (some dates may be estimated)": "end_of_manufacturer_support",
             "end-of-service-life": "end_of_service_life",
         }
-        return aliases.get(normalized, normalized.replace(" ", "_"))
+        return aliases.get(normalized)
 
     @staticmethod
     def _new_session() -> requests.Session:

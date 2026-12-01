@@ -104,3 +104,98 @@ def test_software_download_rejects_products_without_releases() -> None:
 
     with pytest.raises(SourceError, match="no release list"):
         downloader.get_eol_software()
+
+
+def test_hardware_parser_nested_markup_and_entities() -> None:
+    html = b"""
+        <table><thead><tr><th>Manuf.</th><th>Model</th><th>End-of-service-life</th></tr></thead>
+        <tbody><tr><td><a>Dell &amp; EMC</a></td><td>PowerEdge <b>R740</b></td>
+        <td>2030-01-01</td></tr></tbody></table>
+    """
+    with Downloader() as downloader:
+        assert json.loads(downloader.html_to_json(html)) == [
+            {"manufacturer": "Dell & EMC", "model": "PowerEdge R740", "end_of_service_life": "2030-01-01"}
+        ]
+
+
+def test_hardware_parser_rejects_duplicate_headers() -> None:
+    html = (
+        b"<table><thead><tr><th>Manufacturer</th><th>Model</th><th>Model</th>"
+        b"<th>End-of-service-life</th></tr></thead>"
+        b"<tr><td>Dell</td><td>A</td><td>B</td><td>unknown</td></tr></table>"
+    )
+    with Downloader() as downloader, pytest.raises(SourceError, match="no recognized data rows"):
+        downloader.html_to_json(html)
+
+
+@pytest.mark.parametrize("ending", [b"</table>", b""])
+def test_hardware_parser_implicit_row_and_table_end(ending: bytes) -> None:
+    html = (
+        b"<table><thead><tr><th>Manufacturer</th><th>Model</th><th>End-of-service-life</th></tr></thead>"
+        b"<tr><td>Dell</td><td>A</td><td>unknown</td><tr><td>Dell</td><td>B</td><td>unknown</td>" + ending
+    )
+    with Downloader() as downloader:
+        assert json.loads(downloader.html_to_json(html)) == [
+            {"manufacturer": "Dell", "model": "A", "end_of_service_life": "unknown"},
+            {"manufacturer": "Dell", "model": "B", "end_of_service_life": "unknown"},
+        ]
+
+
+def test_hardware_parser_nested_table_and_first_header() -> None:
+    html = (
+        b"<table><tr><td><table><thead><tr><th>Manufacturer (Manuf.)</th><th>Model</th>"
+        b"<th>End of Service Life (EOSL)</th></tr></thead>"
+        b"<thead><tr><th>Ignored</th></tr></thead><tr><td>HP</td><td>A</td><td>unknown</td></tr>"
+        b"</table></td></tr></table>"
+    )
+    with Downloader() as downloader:
+        assert json.loads(downloader.html_to_json(html)) == [
+            {"manufacturer": "HP", "model": "A", "end_of_service_life": "unknown"}
+        ]
+
+
+def test_hardware_parser_non_utf8() -> None:
+    html = (
+        "<meta charset='iso-8859-1'><table><thead><tr><th>Manufacturer</th><th>Model</th>"
+        "<th>End-of-service-life</th></tr></thead>"
+        "<tr><td>Dell</td><td>Café</td><td>unknown</td></tr></table>"
+    ).encode("iso-8859-1")
+    with Downloader() as downloader:
+        assert json.loads(downloader.html_to_json(html)) == [
+            {"manufacturer": "Dell", "model": "Café", "end_of_service_life": "unknown"}
+        ]
+
+
+def test_hardware_parser_ignores_unknown_columns_without_shifting_values() -> None:
+    html = b"""
+        <table><thead><tr><th></th><th>Manufacturer</th><th>HW24 Support Till (minimum)</th>
+        <th>Model</th><th>End of Service Life (EOSL)</th><th></th></tr></thead>
+        <tr><td>offer</td><td>HP</td><td>2040</td><td>A</td><td>2030</td><td>link</td></tr>
+        <tr><td>offer</td><td>HP</td><td>A</td><td>2030</td><td>link</td></tr></table>
+    """
+    with Downloader() as downloader:
+        assert json.loads(downloader.html_to_json(html)) == [
+            {"manufacturer": "HP", "model": "A", "end_of_service_life": "2030"}
+        ]
+
+
+def test_hardware_parser_rejects_missing_eol_column() -> None:
+    html = (
+        b"<table><thead><tr><th>Manufacturer</th><th>Model</th></tr></thead>"
+        b"<tr><td>Dell</td><td>A</td></tr></table>"
+    )
+    with Downloader() as downloader, pytest.raises(SourceError, match="no recognized data rows"):
+        downloader.html_to_json(html)
+
+
+def test_hardware_parser_promotes_valid_first_data_row() -> None:
+    html = b"""
+        <table><thead><tr><th></th><th></th><th></th><th></th></tr></thead>
+        <tbody><tr><td>Manufacturer (Manuf.)</td><td>Model</td>
+        <td>End of Service Life (EOSL)</td><td>HW24 Support Till (minimum)</td></tr>
+        <tr><td>HP</td><td>ProLiant</td><td>unknown</td><td>+7 years</td></tr></tbody></table>
+    """
+    with Downloader() as downloader:
+        assert json.loads(downloader.html_to_json(html)) == [
+            {"manufacturer": "HP", "model": "ProLiant", "end_of_service_life": "unknown"}
+        ]

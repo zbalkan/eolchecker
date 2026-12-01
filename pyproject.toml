@@ -19,7 +19,6 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "beautifulsoup4>=4.11,<5",
     "requests>=2.33.0,<3",
     "urllib3>=2.8.0,<3",
 ]
