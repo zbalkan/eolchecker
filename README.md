@@ -1,6 +1,6 @@
 # EOL checker
 
-EOL Checker retrieves software and hardware lifecycle information, stores it in a local SQLite cache, and provides command-line search. A refresh validates complete source datasets before atomically replacing the active cache, so an unsuccessful update leaves the prior cache intact.
+EOL Checker retrieves software and hardware lifecycle information, stores it in a local SQLite cache, and provides command-line search. A refresh retrieves data from all configured sources, validates the resulting lifecycle records and atomically replaces the active cache. An unsuccessful refresh leaves the previous cache intact.
 
 ## Installation
 
