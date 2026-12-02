@@ -408,3 +408,69 @@ def test_hardware_custom_values_preserved_without_warning(caplog: pytest.LogCapt
     assert records == [HardwareLifecycle("Dell", "A", end_of_service_life="custom",
                                         service_life_custom="Best Effort until 01.12.2028")]
     assert not caplog.records
+
+
+@pytest.mark.parametrize("heading", [b"<th>Product family</th>", b"<th colspan='3'>Product family</th>"])
+def test_hardware_parser_selects_valid_header(heading: bytes) -> None:
+    html = (
+        b"<table><thead><tr>" + heading + b"</tr>"
+        b"<tr><th>Manufacturer</th><th>Model</th><th>End-of-service-life</th></tr></thead>"
+        b"<tr><td>Dell</td><td>A</td><td>unknown</td></tr></table>"
+    )
+    with Downloader() as downloader:
+        assert downloader._parse_hardware_page(html, "fixture") == [
+            HardwareLifecycle("Dell", "A", end_of_service_life="unknown")
+        ]
+
+
+def test_hardware_parser_skips_spanning_body_row() -> None:
+    html = (
+        b"<table><thead><tr><th>Manufacturer</th><th>Model</th><th>End-of-service-life</th></tr></thead>"
+        b"<tr><td colspan='2'>Group</td><td>A</td><td>unknown</td></tr>"
+        b"<tr><td>Dell</td><td>B</td><td>unknown</td></tr></table>"
+    )
+    with Downloader() as downloader:
+        assert downloader._parse_hardware_page(html, "fixture") == [
+            HardwareLifecycle("Dell", "B", end_of_service_life="unknown")
+        ]
+
+
+def test_hardware_parser_rejects_spanning_header() -> None:
+    html = (
+        b"<table><thead><tr><th colspan='2'>Manufacturer</th><th>Model</th>"
+        b"<th>End-of-service-life</th></tr></thead>"
+        b"<tr><td>Dell</td><td>A</td><td>unknown</td></tr></table>"
+    )
+    with Downloader() as downloader, pytest.raises(SourceError, match="no recognized data rows"):
+        downloader._parse_hardware_page(html, "fixture")
+
+
+@pytest.mark.parametrize("charset", ["utf-16", "utf-16le", "utf-16be"])
+def test_hardware_parser_utf16_meta_in_utf8_document(charset: str) -> None:
+    html = (
+        f"<meta charset='{charset}'><table><thead><tr><th>Manufacturer</th><th>Model</th>"
+        "<th>End-of-service-life</th></tr></thead>"
+        "<tr><td>Dell</td><td>Café</td><td>unknown</td></tr></table>"
+    ).encode()
+    with Downloader() as downloader:
+        assert downloader._parse_hardware_page(html, "fixture")[0].model == "Café"
+
+
+@pytest.mark.parametrize("charset", ["base64_codec", "hex_codec", "utf-16"])
+def test_hardware_parser_invalid_encoding_is_source_error(charset: str) -> None:
+    with Downloader() as downloader, pytest.raises(SourceError, match="Could not decode hardware source fixture"):
+        downloader._decode_hardware_html(b"<table>", "fixture", charset)
+
+
+def test_hardware_parser_mismatched_utf16_rejects_non_html() -> None:
+    with Downloader() as downloader, pytest.raises(SourceError, match="contains no tables"):
+        downloader._parse_hardware_page(b"<table>x", "fixture", "utf-16")
+
+
+def test_hardware_parser_explicit_utf16() -> None:
+    html = (
+        "<table><thead><tr><th>Manufacturer</th><th>Model</th><th>End-of-service-life</th></tr></thead>"
+        "<tr><td>Dell</td><td>Café</td><td>unknown</td></tr></table>"
+    ).encode("utf-16")
+    with Downloader() as downloader:
+        assert downloader._parse_hardware_page(html, "fixture", "utf-16")[0].model == "Café"

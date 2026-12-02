@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import json
 import logging
 from collections.abc import Mapping
@@ -46,7 +47,8 @@ class _CharsetParser(HTMLParser):
 
 class _TableState:
     def __init__(self) -> None:
-        self.headers: list[str] = []
+        self.headers: list[list[str]] = []
+        self.spanning = False
         self.rows: list[list[str]] = []
         self.row: list[str] | None = None
         self.cell: str | None = None
@@ -62,12 +64,14 @@ class _TableState:
     def flush_row(self) -> None:
         self.flush_cell()
         if self.row:
-            if self.section == "thead":
-                if not self.headers:
-                    self.headers = self.row
+            if self.spanning:
+                logger.debug("Skipping unsupported spanning hardware row")
+            elif self.section == "thead":
+                self.headers.append(self.row)
             else:
                 self.rows.append(self.row)
         self.row = None
+        self.spanning = False
 
 
 class _TableParser(HTMLParser):
@@ -78,7 +82,7 @@ class _TableParser(HTMLParser):
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.tables: list[tuple[list[str], list[list[str]]]] = []
+        self.tables: list[tuple[list[list[str]], list[list[str]]]] = []
         self._stack: list[_TableState] = []
         self._ignored: list[str] = []
 
@@ -104,6 +108,9 @@ class _TableParser(HTMLParser):
         elif tag in {"th", "td"} and state.row is not None:
             state.flush_cell()
             state.cell = tag
+            colspan = dict(attrs).get("colspan")
+            if colspan is not None and colspan.strip() != "1":
+                state.spanning = True
         elif tag in self._TEXT_BREAKS:
             self.handle_data(" ")
 
@@ -294,12 +301,15 @@ class Downloader:
         # implicit HTTP text/* default as an explicit charset.
         if content.startswith(b"\xef\xbb\xbf"):
             charset = "utf-8-sig"
-        if not charset:
-            declaration = _CharsetParser()
-            declaration.feed(content[:1024].decode("latin-1"))
-            declaration.close()
-            charset = declaration.charset
         try:
+            if not charset:
+                declaration = _CharsetParser()
+                declaration.feed(content[:1024].decode("latin-1"))
+                declaration.close()
+                charset = declaration.charset
+                if charset and codecs.lookup(charset).name in {"utf-16", "utf-16-le", "utf-16-be"}:
+                    # An ASCII-compatible HTML meta declaration cannot select UTF-16.
+                    charset = "utf-8"
             if charset:
                 return content.decode(charset)
             try:
@@ -308,7 +318,7 @@ class Downloader:
                 response = requests.Response()
                 response._content = content
                 return content.decode(response.apparent_encoding or "cp1252")
-        except (UnicodeDecodeError, LookupError) as exception:
+        except (UnicodeError, LookupError) as exception:
             raise SourceError(f"Could not decode hardware source {source}: {exception}") from exception
 
     def _extract_hardware_rows(
@@ -325,8 +335,13 @@ class Downloader:
         logger.debug("Source: %s", source)
         logger.debug("Extracted tables: %d", len(tables))
 
-        for table_index, (raw_headers, table_rows) in enumerate(tables, start=1):
-            headers = [self._normalize_hardware_header(header) for header in raw_headers]
+        for table_index, (header_rows, table_rows) in enumerate(tables, start=1):
+            headers: list[str | None] = []
+            for raw_headers in header_rows:
+                candidate = [self._normalize_hardware_header(header) for header in raw_headers]
+                if self._valid_hardware_schema(candidate):
+                    headers = candidate
+                    break
             logger.debug("Processing table %d", table_index)
             logger.debug("Extracted rows: %d", len(table_rows))
 

@@ -15,7 +15,7 @@
 
 - Validate source datasets and atomically replace the local SQLite cache only after successful retrieval and storage.
 - Preserve the previous cache on failed updates and report missing or incompatible caches with refresh instructions.
-- Correct hardware table parsing, including implicit cell closure, body headers, nested tables, repeated headers, inline text and declared encodings.
+- Correct hardware table parsing, including implicit cell closure, body headers, nested tables, repeated headers, inline text, multi-row header selection, unsupported column spans and declared encodings.
 - Treat search terms as literal substrings, reject blank terms, handle cache path resolution correctly and display the cache modification time in UTC.
 - Bound server-controlled Retry-After delays, reject non-HTTPS redirects before following them, and escape terminal control characters in upstream text.
 - Report cache storage and invalid cached lifecycle values as operational errors.
