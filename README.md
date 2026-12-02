@@ -1,6 +1,6 @@
 # EOL checker
 
-EOL Checker retrieves software and hardware lifecycle information, stores it in a local SQLite cache, and provides command-line search. A refresh retrieves data from all configured sources, validates the resulting lifecycle records and atomically replaces the active cache. An unsuccessful refresh leaves the previous cache intact.
+EOL Checker is an offline-first command-line tool for querying software and hardware lifecycle information. It stores retrieved information in a local SQLite cache. Once a compatible cache has been populated, searches work entirely offline without contacting external services. An internet connection is required only when refreshing source data (`--update`), not for ordinary queries. A refresh retrieves data from all configured sources, validates the resulting lifecycle records and atomically replaces the active cache. An unsuccessful refresh leaves the previous cache intact.
 
 ## Installation
 
@@ -14,13 +14,13 @@ The package supports Python 3.13 or later. Use a security-maintained Python inte
 
 ## Usage
 
-Refresh is explicit. Run it before the first query and whenever current source data is required:
+Refresh is explicit; queries never trigger an automatic refresh. Run the following command while online before the first query and whenever current source data is required:
 
 ```bash
 eolchecker --update
 ```
 
-Search the cached data:
+Search the cached data, including when offline:
 
 ```bash
 eolchecker --software nginx
