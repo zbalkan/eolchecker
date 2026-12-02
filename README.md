@@ -63,6 +63,6 @@ The update builds a fresh database using the current schema and atomically repla
 
 ## Operational behaviour
 
-The CLI is an informational tool, not an authoritative support entitlement checker. Confirm lifecycle decisions with the relevant vendor. Exit codes: 0 for successful operations (including no matches), 2 for invalid arguments, 3 for source or cache failures, and 130 for cancellation. Use `--verbose` for diagnostic logging.
+The CLI is an informational tool, not an authoritative support entitlement checker. Confirm lifecycle decisions with the relevant vendor. Exit codes: 0 for successful operations (including no matches), 2 for invalid arguments, 3 for source or cache failures, and 130 for cancellation. Use `--verbose` for diagnostic logging. Terminal output escapes control and Unicode format characters, line separators and literal backslashes; characters unsupported by the terminal encoding are represented with escape sequences.
 
 See [CHANGELOG.md](CHANGELOG.md) for release changes.
